@@ -7,7 +7,7 @@ import { clock, dayMark, miles, reach, short, speed, speedScale, speedUnit, when
 import { animate, clamp, type Painter } from './motion';
 import { type Edge, EdgeDrag } from './edge';
 import { interrupt } from './opening';
-import { addPainter, coast, covers, type Cover, focus, holdView, hover, limits, MIN_SPAN, recovered, repaint, setView, showAll, view, wheelZoom, zoom, zoomed } from './stage';
+import { addPainter, coast, covers, type Cover, edition, focus, holdView, hover, limits, MIN_SPAN, point, recovered, repaint, setView, showAll, view, wheelZoom, zoom, zoomed } from './stage';
 import { wheelFactor } from './wheel';
 import { dragging, nudge, pauses, pickAt, remove, ride, selected, stops } from './store';
 
@@ -55,7 +55,11 @@ const TICKS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10
 
 export class Timeline implements Painter {
   private readonly canvas = document.createElement('canvas');
-  private readonly ctx = this.canvas.getContext('2d', { alpha: false })!;
+  private readonly front = this.canvas.getContext('2d', { alpha: false })!;
+  /** The finished chart. It is drawn anew when something changes, but not when only the pointer moves. */
+  private readonly still = document.createElement('canvas');
+  private readonly ctx = this.still.getContext('2d', { alpha: false })!;
+  private drawn = -1;
   private readonly edges: Record<Edge, { box: HTMLElement; time: HTMLElement; shown: string }>;
   private readonly undo: (() => void)[] = [];
   private w = 0;
@@ -91,7 +95,7 @@ export class Timeline implements Painter {
     on(host, 'pointermove', e => this.move(e));
     on(host, 'pointerup', e => this.up(e, false));
     on(host, 'pointercancel', e => this.up(e, true));
-    on(host, 'pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) { hover.t = null; repaint(); } });
+    on(host, 'pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) point(null); });
     // The whole band answers to the wheel, with its tools and the small overview.
     on(host.parentElement ?? host, 'wheel', e => this.wheel(e), { passive: false });
     on(host, 'keydown', e => this.key(e));
@@ -117,9 +121,10 @@ export class Timeline implements Painter {
     this.w = this.host.clientWidth;
     this.h = this.host.clientHeight;
     this.dpr = Math.min(3, devicePixelRatio || 1);
-    this.canvas.width = Math.round(this.w * this.dpr);
-    this.canvas.height = Math.round(this.h * this.dpr);
+    this.canvas.width = this.still.width = Math.round(this.w * this.dpr);
+    this.canvas.height = this.still.height = Math.round(this.h * this.dpr);
     this.bars = hatch(this.ctx, this.dpr);
+    this.drawn = -1;
   }
 
   private left() { return this.canvas.getBoundingClientRect().left; }
@@ -129,12 +134,19 @@ export class Timeline implements Painter {
   // --- drawing ---------------------------------------------------------------------------------
 
   paint() {
-    const r = ride.peek(), { ctx, w, h } = this;
-    if (!r || !w || !h) return;
+    const r = ride.peek(), { front, h } = this;
+    if (!r || !this.w || !h) return;
+    const X = (t: number) => this.xOf(t), floor = h - AXIS, scale = (floor - HEAD) / r.chart.top, Y = (v: number) => floor - Math.min(r.chart.top, v) * scale;
+    if (this.drawn !== edition) { this.drawn = edition; this.paintChart(r, X, Y, floor, scale); this.placeEdges(r, X); }
+    front.setTransform(1, 0, 0, 1, 0, 0);
+    front.drawImage(this.still, 0, 0);
+    front.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.paintHover(r, X, Y, floor);
+  }
+
+  private paintChart(r: OpenRide, X: (t: number) => number, Y: (v: number) => number, floor: number, scale: number) {
+    const { ctx, w, h } = this, { curve, area } = curveOf(r.chart, view.from, view.to, X, Y);
     if (r !== this.of) { this.of = r; this.anchors.clear(); }
-    const X = (t: number) => this.xOf(t), floor = h - AXIS, top = HEAD, scale = (floor - top) / r.chart.top;
-    const Y = (v: number) => floor - Math.min(r.chart.top, v) * scale;
-    const { curve, area } = curveOf(r.chart, view.from, view.to, X, Y);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.fillStyle = ROAD;
@@ -154,21 +166,24 @@ export class Timeline implements Painter {
     ctx.stroke(curve);
 
     // Riding that came back is painted over in yellow.
-    const back = new Path2D();
+    const back = new Path2D(), hills = new Path2D(), line = new Path2D();
     let any = false;
     for (const [from, to] of recovered()) {
       const a = X(from), b = X(to);
       if (b < 0 || a > w) continue;
+      const part = curveOf(r.chart, Math.max(from, view.from), Math.min(to, view.to), X, Y);
       back.rect(a, 0, Math.max(1, b - a), floor);
+      hills.addPath(part.area);
+      line.addPath(part.curve);
       any = true;
     }
     if (any) {
       ctx.save();
       ctx.clip(back);
       ctx.fillStyle = YELLOW;
-      ctx.fill(area);
+      ctx.fill(hills);
       ctx.strokeStyle = CURVE_BACK;
-      ctx.stroke(curve);
+      ctx.stroke(line);
       ctx.restore();
     }
     this.paintCovers(X, floor);
@@ -179,8 +194,6 @@ export class Timeline implements Painter {
     ctx.textBaseline = 'middle';
     lines.forEach(([y, text], i) => this.text(i === lines.length - 1 ? `${text} ${speedUnit()}` : text, 12, y - 10, '#d3d5d6'));
     this.paintClock(r, X, floor);
-    this.paintHover(r, X, Y, floor);
-    this.placeEdges(r, X);
   }
 
   /** Text with a rim in the colour of the road, readable on anything. */
@@ -273,7 +286,7 @@ export class Timeline implements Painter {
 
   private paintHover(r: OpenRide, X: (t: number) => number, Y: (v: number) => number, floor: number) {
     if (hover.t === null || dragging.peek()) return;
-    const { ctx, w } = this, i = Math.floor(clamp(hover.t, 0, r.length - 1)), x = X(i + 0.5);
+    const { front: ctx, w } = this, i = Math.floor(clamp(hover.t, 0, r.length - 1)), x = X(i + 0.5);
     if (x < 0 || x > w) return;
     const v = r.chart.levels[0][i], text = `${when(r, r.t0 + i)}   ${speed(v)} ${speedUnit()}`;
     ctx.fillStyle = 'rgba(255,255,255,.75)';
@@ -293,6 +306,7 @@ export class Timeline implements Painter {
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
     ctx.fillText(text, at, 16.5);
   }
 
@@ -360,9 +374,8 @@ export class Timeline implements Painter {
     const x = e.clientX - this.left();
     if (!this.fingers.has(e.pointerId)) {
       if (e.pointerType !== 'mouse') return;
-      hover.t = this.timeAt(x);
+      point(this.timeAt(x));
       this.canvas.style.cursor = this.edgeNear(x) ? 'ew-resize' : zoomed.peek() ? 'grab' : 'crosshair';
-      repaint();
       return;
     }
     this.fingers.set(e.pointerId, x);

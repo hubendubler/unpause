@@ -343,12 +343,12 @@ export function Editor({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
         {r.route.points > 20 && <RouteCard key={r.name + r.t0} r={r} />}
         <Picked r={r} />
         <Lists r={r} />
+        <footer>
+          <p>The ride never leaves this device. The saved file is {savedName()}; the original stays as it is.</p>
+          <p>Restored distance, climbing and calories are estimates based on the rest of the ride.</p>
+          <p>Unpause is not affiliated with Wahoo Fitness or Strava.</p>
+        </footer>
       </div>
-      <footer>
-        <p>The ride never leaves this device. The saved file is {savedName()}; the original stays as it is.</p>
-        <p>Restored distance, climbing and calories are estimates based on the rest of the ride.</p>
-        <p>Unpause is not affiliated with Wahoo Fitness or Strava.</p>
-      </footer>
       <SavedDialog r={r} onLeave={onLeave} />
     </main>
   );

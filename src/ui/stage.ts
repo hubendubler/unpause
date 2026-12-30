@@ -58,7 +58,11 @@ export const wide = signal(false);
 
 const painters = new Set<Painter>();
 export const addPainter = (p: Painter) => { painters.add(p); invalidate(p); return () => { painters.delete(p); }; };
-export const repaint = () => painters.forEach(invalidate);
+/** Counts the changes on stage. */
+export let edition = 0;
+export const repaint = () => { edition++; painters.forEach(invalidate); };
+/** Marks the spot under the pointer. This is no new edition: the mark is drawn over the finished picture. */
+export const point = (t: number | null) => { hover.t = t; painters.forEach(invalidate); };
 
 export const MIN_SPAN = 20;
 const padding = (r: OpenRide) => Math.max(4, r.length * 0.012);

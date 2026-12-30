@@ -7,7 +7,7 @@ import { type Edge, EdgeDrag, held } from './edge';
 import { clock, miles, short, speed, speedUnit, when } from './format';
 import { clamp, invalidate, mix, type Painter, stillness } from './motion';
 import { interrupt } from './opening';
-import { addPainter, covers, focus, glide, holdView, hover, recovered, repaint, ridden, view, wide, zoomed } from './stage';
+import { addPainter, covers, focus, glide, holdView, hover, point, recovered, repaint, ridden, view, wide, zoomed } from './stage';
 import { dragging, type Mark, marks, pickAt, picked, ride, selected } from './store';
 import { YELLOW } from './timeline';
 import { wheelFactor } from './wheel';
@@ -55,6 +55,8 @@ export class RouteMap implements Painter {
   private arrived = false;
   /** Nothing is drawn while the map is scrolled out of view. */
   private seen = true;
+  /** Beside the lists the map is as tall as the window under the timeline. Until the page is scrolled that far, this much of it lies below the window's lower edge. */
+  private under = 0;
   private backdrop: Backdrop | null = null;
 
   constructor(private readonly host: HTMLElement) {
@@ -73,7 +75,7 @@ export class RouteMap implements Painter {
     on('pointermove', e => this.move(e));
     on('pointerup', e => this.up(e, false));
     on('pointercancel', e => this.up(e, true));
-    on('pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) { hover.t = null; this.over = null; repaint(); } });
+    on('pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) { this.over = null; this.pointer = false; point(null); } });
     on('wheel', e => this.wheel(e), { passive: false });
     on('keydown', e => this.key(e));
     // One finger scrolls the page past the map, two fingers move the map.
@@ -88,6 +90,9 @@ export class RouteMap implements Painter {
     pinch('gesturechange', e => { this.zoomAt(e.scale / scale, this.spot(e)); scale = e.scale; });
     this.undo.push(() => size.disconnect(), () => sight.disconnect(), () => forced.disconnect(), () => dark.removeEventListener('change', theme), addPainter(this),
       effect(() => { void marks.value; void selected.value; void picked.value; void held.value; void miles.value; void inset.value; repaint(); }));
+    const scroll = () => { if (this.measure()) invalidate(this); };
+    addEventListener('scroll', scroll, { passive: true });
+    this.undo.push(() => removeEventListener('scroll', scroll));
     void document.fonts?.ready.then(repaint);
   }
 
@@ -110,10 +115,25 @@ export class RouteMap implements Painter {
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
     this.colours();
+    this.measure();
     this.backdrop?.resize();
     if (!loose.peek()) this.arrived = false;
     this.paint(performance.now());
   }
+
+  /**
+   * Finds out how much of the map is below the window, and says whether that has changed.
+   * If only a strip of it shows, the way is not squeezed into that: it would grow too much while the page is scrolled.
+   */
+  private measure(): boolean {
+    const card = this.host.closest<HTMLElement>('.route')!, under = getComputedStyle(card).position === 'sticky' ? clamp(Math.round(card.getBoundingClientRect().bottom - innerHeight), 0, Math.round(this.h * 0.42)) : 0;
+    if (under === this.under) return false;
+    this.under = under;
+    card.style.setProperty('--fold', `${under}px`);
+    return true;
+  }
+  /** The lower part of the map that cannot be seen. */
+  private get hidden() { return inset.peek().bottom + this.under; }
 
   // --- the camera ------------------------------------------------------------------------------
 
@@ -136,7 +156,7 @@ export class RouteMap implements Painter {
     add(all[first]);
     add(all[last]);
     // Room for the marks all around, for the buttons on the right, and for a card if one lies over the map.
-    const { left, bottom } = inset.peek(), k = Math.min(1, (this.w - left) / 340), l = left + 36 * k, r = 62 * k, w = this.w - l - r, h = this.h - bottom, rim = Math.min(48, h * 0.16);
+    const { left } = inset.peek(), bottom = this.hidden, k = Math.min(1, (this.w - left) / 340), l = left + 36 * k, r = 62 * k, w = this.w - l - r, h = this.h - bottom, rim = Math.min(48, h * 0.16);
     const s = Math.min(MAX_SCALE, w / Math.max(LEAST_VIEW, east - west), (h - 2 * rim) / Math.max(LEAST_VIEW, south - north));
     return { x: (west + east) / 2 - (l - r) / 2 / s, y: (north + south) / 2 + bottom / 2 / s, s };
   }
@@ -198,7 +218,7 @@ export class RouteMap implements Painter {
     this.aim = { s, ground, at };
     invalidate(this);
   }
-  zoom(factor: number) { this.zoomAt(factor, { x: this.w / 2, y: this.h / 2 }); }
+  zoom(factor: number) { this.zoomAt(factor, { x: (this.w + inset.peek().left) / 2, y: (this.h - this.hidden) / 2 }); }
   /** Back to what the timeline shows. */
   rejoin() { loose.value = false; this.drift = this.aim = null; invalidate(this); }
 
@@ -336,7 +356,7 @@ export class RouteMap implements Painter {
   private plate(text: string, p: Point, below = true) {
     const { ctx } = this;
     ctx.font = `600 14px ${FONT}`;
-    const half = ctx.measureText(text).width / 2 + 9, x = clamp(p.x, half + 4, this.w - half - 4), y = clamp(below && p.y + 46 < this.h ? p.y + 30 : p.y - 30, 17, this.h - 17);
+    const half = ctx.measureText(text).width / 2 + 9, x = clamp(p.x, half + 4, this.w - half - 4), end = this.h - this.hidden, y = clamp(below && p.y + 46 < end ? p.y + 30 : p.y - 30, 17, end - 17);
     ctx.fillStyle = '#101112';
     ctx.beginPath();
     ctx.roundRect(x - half, y - 13, half * 2, 26, 6);
@@ -401,7 +421,7 @@ export class RouteMap implements Painter {
     // The plane is true to scale at the centre of the route. Elsewhere the latitude decides.
     const here = Math.atan(Math.sinh(Math.asinh(Math.tan(lat * rad)) - this.cam.y / (EARTH * Math.cos(lat * rad)))), metre = (this.cam.s * Math.cos(lat * rad)) / Math.cos(here);
     const unit = miles.peek() ? (104 / metre > 1609 ? 1609.344 : 0.3048) : 1, most = 104 / metre / unit, ten = 10 ** Math.floor(Math.log10(most)), n = [5, 2, 1].find(k => k * ten <= most)! * ten;
-    const long = n * unit * metre, x = 12.5, y = this.h - inset.peek().bottom - (this.backdrop && this.w < 520 ? 35.5 : 13.5), // above the credit where both do not fit side by side
+    const long = n * unit * metre, x = 12.5, y = this.h - this.hidden - (this.backdrop && this.w < 520 ? 35.5 : 13.5), // above the credit where both do not fit side by side
       text = miles.peek() ? `${n} ${unit > 1 ? 'mi' : 'ft'}` : n >= 1000 ? `${n / 1000} km` : `${n} m`;
     ctx.beginPath();
     ctx.moveTo(x, y - 6); ctx.lineTo(x, y); ctx.lineTo(x + long, y); ctx.lineTo(x + long, y - 6);
@@ -567,10 +587,8 @@ export class RouteMap implements Painter {
   private look(p: Point) {
     const grip = this.gripAt(p, 15), mark = grip ? null : this.markAt(p, 4);
     this.over = mark;
-    hover.t = mark || grip ? null : this.momentAt(p, 14);
-    this.pointer = true;
+    point(mark || grip ? null : this.momentAt(p, 14));
     this.canvas.style.cursor = grip ? 'grab' : mark || hover.t !== null ? 'pointer' : 'grab';
-    repaint();
     this.pointer = hover.t !== null;
   }
 

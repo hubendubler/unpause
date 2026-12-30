@@ -72,11 +72,9 @@ export function RouteCard({ r }: { r: OpenRide }) {
           <p class="credit"><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a></p>
         )}
       </div>
-      <figcaption>
-        {state.value === 'failed' && <p role="alert">The street map could not be loaded. The route works without it.</p>}
-        <p>{back ? 'Yellow is what you rode while paused. ' : ''}If a pause ends in another place than it began, a dashed line joins the two.</p>
-        {__STREETS__ && !streets.value && <p>The street map comes from OpenFreeMap. Its server then learns which area you look at, but never gets the ride.</p>}
-      </figcaption>
+      {__STREETS__ && state.value === 'failed' && <p class="note" role="alert">The street map could not be loaded. The route works without it.</p>}
+      {__STREETS__ && !streets.value && <p class="note">The street map comes from OpenFreeMap. Its server then learns which area you look at, but never gets the ride.</p>}
+      <figcaption>{back ? 'Yellow is what you rode while paused. ' : ''}If a pause ends in another place than it began, a dashed line joins the two.</figcaption>
     </figure>
   );
 }
