@@ -1,0 +1,6 @@
+node_modules/
+dist/
+
+# Rides contain locations and health data. They never belong in here.
+*.[fF][iI][tT]
+*.[fF][iI][tT].*
