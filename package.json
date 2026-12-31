@@ -10,7 +10,6 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:claude": "tsc --noEmit && vite build --mode claude && node scripts/claude-page.mjs",
     "preview": "vite preview",
     "test": "vitest run"
   },

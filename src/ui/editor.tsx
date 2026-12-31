@@ -10,7 +10,7 @@ import { inset } from './map';
 import { interrupt } from './opening';
 import { ProblemNote } from './problem';
 import { RouteCard } from './routecard';
-import { hosted, prepare, save, saved, savedName, saveProblem, saving } from './save';
+import { outputName, prepare, save, saved, saveProblem, saving } from './save';
 import { Pause, Up } from './sign';
 import { addAround, focus, showAll, shown, view, wide, zoom, zoomed } from './stage';
 import {
@@ -292,9 +292,6 @@ function SaveBar() {
   );
 }
 
-/** The app itself, for those who see it on claude.ai. */
-const Home = () => <a href="https://hubendubler.github.io/unpause/" target="_blank" rel="noopener">hubendubler.github.io/unpause</a>;
-
 function SavedDialog({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
   const box = useRef<HTMLDialogElement>(null), s = saved.value;
   useEffect(() => { if (s) box.current?.showModal(); else box.current?.close(); }, [s]);
@@ -308,7 +305,7 @@ function SavedDialog({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
             <span class="from"><span class="struck">Pause</span></span>
           </div>
           <h2 id="saved">{s.how === 'shared' ? 'Ride handed over' : 'Ride saved'}</h2>
-          <p><b class="file">{s.name}</b>{s.how === 'zip' && <> holds the repaired .fit file, because claude.ai does not save that type. Open it once to unpack it. <Home /> saves the .fit itself.</>}</p>
+          <p><b class="file">{s.name}</b></p>
           {r.madeUp ? <p>This ride is made up, so better not upload it anywhere.</p> : (
             <>
               <p>To replace the ride online:</p>
@@ -366,8 +363,7 @@ export function Editor({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
         <Picked r={r} />
         <Lists r={r} />
         <footer>
-          <p>The ride never leaves this device. The saved file is {savedName()}; the original stays as it is.</p>
-          {hosted && <p>claude.ai does not save .fit files, so this preview packs them in a .zip. <Home /> saves the .fit itself.</p>}
+          <p>The ride never leaves this device. The saved file is {outputName()}; the original stays as it is.</p>
           <p>Restored distance, climbing and calories are estimates based on the rest of the ride.</p>
           <p>Unpause is not affiliated with Wahoo Fitness or Strava.</p>
         </footer>
