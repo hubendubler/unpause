@@ -1,78 +1,162 @@
 /**
- * The running totals inside the samples: distance, calories, ascent, descent.
+ * Recalculates the counters in a ride: distance, calories, ascent and descent.
  *
- * The device stops them during a pause. For a new list of pauses this works out by how much each
- * second's step changes: a restored second gets an estimated step, a newly paused one loses its step,
- * and all other seconds keep the device's own.
+ * The device counts them up from sample to sample while the timer is running and stops during a pause.
+ * If another part of the ride is paused, some samples add more to a counter than recorded and others less.
  */
 
 import type { Estimates } from './ride';
-import { NONE, type Samples } from './samples';
+import { MISSING, type Samples } from './samples';
 
-export type Step = (i: number) => number;
+type Column = Float64Array | Int32Array;
+/** What sample i adds to a counter if the timer is running. */
+export type Estimate = (i: number) => number;
 
-const EARTH = 6371008.8;
+/**
+ * How the device treats a sample. It hardly adds anything for the first sample after a pause,
+ * because the distance since the sample before it belongs to the pause.
+ */
+export type SampleState = 'counted' | 'firstAfterPause' | 'paused';
 
-function metresBetween(s: Samples, i: number, j: number): number {
-  if (s.lat[i] === NONE || s.lat[j] === NONE || s.lon[i] === NONE || s.lon[j] === NONE) return 0;
-  const k = Math.PI / 2 ** 31, a = s.lat[i] * k, b = s.lat[j] * k;
-  const h = Math.sin((b - a) / 2) ** 2 + Math.cos(a) * Math.cos(b) * Math.sin(((s.lon[j] - s.lon[i]) * k) / 2) ** 2;
-  return 2 * EARTH * Math.asin(Math.sqrt(h));
+export function stateAt(active: Uint8Array, i: number): SampleState {
+  if (!active[i]) return 'paused';
+  return i > 0 && active[i - 1] ? 'counted' : 'firstAfterPause';
 }
 
-/** cm in second i */
-export const distanceStep = (s: Samples, e: Estimates): Step => i =>
-  s.speed[i] !== NONE ? (s.speed[i] / 10) * e.wheel : metresBetween(s, i - 1, i) * 100;
+/** How much more or less a sample adds to a counter if its state changes. */
+export function counterChange(
+  before: SampleState,
+  after: SampleState,
+  recorded: number,
+  estimated: number,
+): number {
+  if (after === before) return 0;
+  if (after === 'counted') return Math.max(0, estimated - recorded);
+  return before === 'paused' ? 0 : -recorded;
+}
 
-export const calorieStep = (s: Samples, e: Estimates): Step => i =>
-  e.joules && s.power[i] !== NONE ? (s.power[i] * e.kcal) / e.joules : e.seconds ? e.kcal / e.seconds : 0;
-
-/** Climb (sign 1) or descent (sign -1) from altitude, counted once it exceeds one metre. */
-export function climbSteps(s: Pick<Samples, 'n' | 'alt'>, on: Uint8Array, sign: 1 | -1): Step {
-  const out = new Float64Array(s.n);
-  let ref = NaN;
-  for (let i = 0; i < s.n; i++) {
-    if (!on[i] || s.alt[i] === NONE) continue;
-    const alt = (sign * s.alt[i]) / 5;
-    if (!(alt >= ref)) ref = alt;
-    else if (alt - ref >= 1) { out[i] = alt - ref; ref = alt; }
+/** What each sample added to a counter in the recording. */
+export function recordedSteps(counter: Column): Float64Array {
+  const steps = new Float64Array(counter.length);
+  let previous = MISSING;
+  for (let i = 0; i < counter.length; i++) {
+    if (counter[i] === MISSING) continue;
+    if (previous !== MISSING) steps[i] = counter[i] - previous;
+    previous = counter[i];
   }
-  return i => out[i];
+  return steps;
 }
 
-export interface Shift {
-  /** The change of each second's step. */
-  change: Float64Array;
-  /** What each stored value moves by, in whole units. */
-  shift: Float64Array;
+export interface RecalculatedCounter {
+  /** The change of each sample. */
+  changes: Float64Array;
+  /** The sum of the changes up to each sample, in whole units like the counter itself. */
+  shifts: Float64Array;
 }
 
-export function shiftCounter(value: Float64Array | Int32Array, estimate: Step, old: Uint8Array, on: Uint8Array): Shift {
-  const n = value.length, change = new Float64Array(n), shift = new Float64Array(n);
-  let last = NaN, total = 0;
-  for (let i = 0; i < n; i++) {
-    const known = value[i] !== NONE, step = known && last === last ? value[i] - last : 0;
-    if (known) last = value[i];
-    const wasOn = i > 0 && old[i - 1] === 1, isOn = i > 0 && on[i - 1] === 1;
-    if (on[i] && isOn && !(old[i] && wasOn)) change[i] = Math.max(0, estimate(i) - step); // restored: count it in full
-    else if (on[i] && !old[i]) { /* first second after a shortened pause */ }
-    else if (!on[i] && old[i]) change[i] = -step;           // newly paused
-    else if (on[i] && wasOn && !isOn) change[i] = -step;    // first second after a new pause
-    else total = roundEven(total);                          // keep the device's own steps exact
-    total += change[i];
-    shift[i] = roundEven(total);
+/** Compares two states of a ride and works out how a counter differs between them. */
+export function recalculate(
+  counter: Column,
+  estimate: Estimate,
+  activeBefore: Uint8Array,
+  activeAfter: Uint8Array,
+): RecalculatedCounter {
+  const steps = recordedSteps(counter);
+  const changes = new Float64Array(counter.length);
+  const shifts = new Float64Array(counter.length);
+  let shift = 0;
+  for (let i = 0; i < counter.length; i++) {
+    const before = stateAt(activeBefore, i);
+    const after = stateAt(activeAfter, i);
+    if (before === after) {
+      // Whole numbers keep the steps of the device as they are.
+      shift = roundHalfToEven(shift);
+    } else {
+      changes[i] = counterChange(before, after, steps[i], estimate(i));
+      shift += changes[i];
+    }
+    shifts[i] = roundHalfToEven(shift);
   }
-  return { change, shift };
+  return { changes, shifts };
 }
 
-/** Rounds halves to the even neighbour, as the reference implementation does. */
-export function roundEven(x: number): number {
-  const r = Math.round(x);
-  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+/** Distance in cm. */
+export function estimateDistance(samples: Samples, { wheelFactor }: Estimates): Estimate {
+  return i => {
+    const speed = samples.speed[i];
+    return speed === MISSING ? metresBetween(samples, i - 1, i) * 100 : (speed / 10) * wheelFactor;
+  };
 }
 
-export const sum = (a: Float64Array, from: number, to: number) => {
-  let x = 0;
-  for (let i = from; i < to; i++) x += a[i];
-  return x;
-};
+export function estimateCalories(
+  samples: Samples,
+  { calories, joules, seconds }: Estimates,
+): Estimate {
+  return i => {
+    const power = samples.power[i];
+    if (joules && power !== MISSING) return (power * calories) / joules;
+    return seconds ? calories / seconds : 0;
+  };
+}
+
+/** Climbing in metres. It only counts once the altitude has risen by a metre since the last low point. */
+export function estimateAscent(
+  samples: Pick<Samples, 'count' | 'altitude'>,
+  active: Uint8Array,
+): Estimate {
+  return estimateClimbing(samples, active, 1);
+}
+
+export function estimateDescent(
+  samples: Pick<Samples, 'count' | 'altitude'>,
+  active: Uint8Array,
+): Estimate {
+  return estimateClimbing(samples, active, -1);
+}
+
+function estimateClimbing(
+  { count, altitude }: Pick<Samples, 'count' | 'altitude'>,
+  active: Uint8Array,
+  direction: 1 | -1,
+): Estimate {
+  const climbed = new Float64Array(count);
+  let reference = Infinity;
+  for (let i = 0; i < count; i++) {
+    if (!active[i] || altitude[i] === MISSING) continue;
+    const metres = (direction * altitude[i]) / 5;
+    if (metres < reference) {
+      reference = metres;
+    } else if (metres - reference >= 1) {
+      climbed[i] = metres - reference;
+      reference = metres;
+    }
+  }
+  return i => climbed[i];
+}
+
+const EARTH_RADIUS = 6371008.8;
+const RADIANS_PER_SEMICIRCLE = Math.PI / 2 ** 31;
+
+/** Great-circle distance between two samples. */
+function metresBetween({ latitude, longitude }: Samples, i: number, j: number): number {
+  if (
+    latitude[i] === MISSING ||
+    latitude[j] === MISSING ||
+    longitude[i] === MISSING ||
+    longitude[j] === MISSING
+  )
+    return 0;
+  const fromLatitude = latitude[i] * RADIANS_PER_SEMICIRCLE;
+  const toLatitude = latitude[j] * RADIANS_PER_SEMICIRCLE;
+  const northward = Math.sin((toLatitude - fromLatitude) / 2);
+  const eastward = Math.sin(((longitude[j] - longitude[i]) * RADIANS_PER_SEMICIRCLE) / 2);
+  const haversine = northward ** 2 + Math.cos(fromLatitude) * Math.cos(toLatitude) * eastward ** 2;
+  return 2 * EARTH_RADIUS * Math.asin(Math.sqrt(haversine));
+}
+
+/** Rounds to the nearest whole number, and halves to the nearest even one. */
+export function roundHalfToEven(x: number): number {
+  const rounded = Math.round(x);
+  const isHalf = Math.abs(x % 1) === 0.5;
+  return isHalf && rounded % 2 !== 0 ? rounded - 1 : rounded;
+}

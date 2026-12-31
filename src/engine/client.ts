@@ -1,55 +1,103 @@
-import { FitError, type FitProblem } from '../core/codec';
+/** The page's connection to the engine. */
+
+import { FitError } from '../core/fit-file';
 import type { Pause } from '../core/pauses';
 import type { Repaired } from '../core/repair';
 import { Engine, type OpenRide } from './engine';
-import type { Request, Response } from './worker';
+import {
+  type EngineRequest,
+  type EngineResponse,
+  type EngineResult,
+  handleRequest,
+} from './requests';
 import EngineWorker from './worker?worker&inline';
 
-type Call = Request extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
+/** If the worker is not ready after this time, the engine runs on the page. In milliseconds. */
+const START_TIMEOUT = 4000;
 
-/** Talks to the engine in a worker. Falls back to the page itself if the worker cannot start. */
-class Client {
-  private worker: Worker | null = null;
-  private local: Engine | null = null;
-  private next = 1;
-  private waiting = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
-  private readonly ready: Promise<void>;
-
-  constructor() {
-    this.ready = new Promise(resolve => {
-      const giveUp = () => { this.worker?.terminate(); this.worker = null; this.local = new Engine(); resolve(); };
-      const timer = setTimeout(giveUp, 4000);
-      try {
-        this.worker = new EngineWorker();
-        this.worker.onerror = () => { clearTimeout(timer); if (!this.local) giveUp(); };
-        this.worker.onmessage = (e: MessageEvent<Response>) => {
-          const r = e.data;
-          if (r.id === 0) { clearTimeout(timer); resolve(); return; }
-          const w = this.waiting.get(r.id);
-          this.waiting.delete(r.id);
-          if (r.ok) w?.resolve(r.value);
-          else w?.reject(r.problem === 'unknown' ? new Error(r.detail) : new FitError(r.problem as FitProblem, r.detail));
-        };
-      } catch { clearTimeout(timer); giveUp(); }
-    });
-  }
-
-  private async call<T>(q: Call, transfer: Transferable[] = []): Promise<T> {
-    await this.ready;
-    if (this.local) {
-      await new Promise(r => setTimeout(r)); // let the page paint first
-      return (q.do === 'open' ? this.local.open(q.name, q.bytes) : q.do === 'sample' ? this.local.sample() : this.local.save(q.pauses)) as T;
-    }
-    const id = this.next++;
-    return new Promise<T>((resolve, reject) => {
-      this.waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
-      this.worker!.postMessage({ ...q, id }, transfer);
-    });
-  }
-
-  open(name: string, bytes: Uint8Array): Promise<OpenRide> { return this.call({ do: 'open', name, bytes }, [bytes.buffer as ArrayBuffer]); }
-  sample(): Promise<OpenRide> { return this.call({ do: 'sample' }); }
-  save(pauses: Pause[]): Promise<Repaired> { return this.call({ do: 'save', pauses }); }
+interface Call {
+  resolve(result: EngineResult): void;
+  reject(error: Error): void;
 }
 
-export const engine = new Client();
+class EngineClient {
+  /** Calls that the worker has not answered yet. */
+  private readonly calls = new Map<number, Call>();
+  private lastId = 0;
+  /** Null if the browser does not start the worker. */
+  private worker: Promise<Worker | null> = this.startWorker();
+  private readonly engineOnPage = new Engine();
+
+  open(name: string, bytes: Uint8Array): Promise<OpenRide> {
+    return this.call({ type: 'open', name, bytes }, [
+      bytes.buffer as ArrayBuffer,
+    ]) as Promise<OpenRide>;
+  }
+
+  openSample(): Promise<OpenRide> {
+    return this.call({ type: 'openSample' }) as Promise<OpenRide>;
+  }
+
+  save(pauses: Pause[]): Promise<Repaired> {
+    return this.call({ type: 'save', pauses }) as Promise<Repaired>;
+  }
+
+  private async call(request: EngineRequest, transfer: Transferable[] = []): Promise<EngineResult> {
+    const worker = await this.worker;
+    if (!worker) {
+      await new Promise(resolve => setTimeout(resolve)); // lets the page paint first
+      return handleRequest(this.engineOnPage, request);
+    }
+    return new Promise((resolve, reject) => {
+      const id = ++this.lastId;
+      this.calls.set(id, { resolve, reject });
+      worker.postMessage({ id, request }, transfer);
+    });
+  }
+
+  private startWorker(): Promise<Worker | null> {
+    return new Promise(resolve => {
+      let worker: Worker;
+      try {
+        worker = new EngineWorker();
+      } catch {
+        resolve(null);
+        return;
+      }
+
+      const giveUp = () => {
+        worker.terminate();
+        this.worker = Promise.resolve(null);
+        for (const call of this.calls.values()) call.reject(new Error('the worker has stopped'));
+        this.calls.clear();
+        resolve(null);
+      };
+      const timeout = setTimeout(giveUp, START_TIMEOUT);
+      worker.onerror = () => {
+        clearTimeout(timeout);
+        giveUp();
+      };
+      worker.onmessage = ({ data }: MessageEvent<EngineResponse>) => {
+        if (data.type === 'ready') {
+          clearTimeout(timeout);
+          resolve(worker);
+        } else {
+          this.finishCall(data);
+        }
+      };
+    });
+  }
+
+  private finishCall(response: Exclude<EngineResponse, { type: 'ready' }>) {
+    const call = this.calls.get(response.id);
+    this.calls.delete(response.id);
+    if (response.type === 'result') {
+      call?.resolve(response.result);
+    } else {
+      const { problem, message } = response;
+      call?.reject(problem ? new FitError(problem, message) : new Error(message));
+    }
+  }
+}
+
+export const engine = new EngineClient();

@@ -26,16 +26,36 @@ function prepare() {
 }
 
 /** Calls `onState` once the map shows, or when it cannot load. Throws where the browser cannot draw it at all. */
-export function streetMap(host: HTMLElement, onState: (state: 'shown' | 'failed') => void): Backdrop {
+export function streetMap(
+  host: HTMLElement,
+  onState: (state: 'shown' | 'failed') => void,
+): Backdrop {
   prepare();
   const box = document.createElement('div');
   box.className = 'street';
   host.prepend(box);
-  let map: StreetMap, last = '';
-  try { map = new StreetMap({ container: box, style: STYLE, interactive: false, attributionControl: false, trackResize: false, fadeDuration: 120, maxZoom: 20, center: [0, 0], zoom: 1 }); }
-  catch (e) { box.remove(); throw e; }
+  let map: StreetMap,
+    last = '';
+  try {
+    map = new StreetMap({
+      container: box,
+      style: STYLE,
+      interactive: false,
+      attributionControl: false,
+      trackResize: false,
+      fadeDuration: 120,
+      maxZoom: 20,
+      center: [0, 0],
+      zoom: 1,
+    });
+  } catch (e) {
+    box.remove();
+    throw e;
+  }
   map.once('idle', () => onState('shown'));
-  map.on('error', () => { if (!map.isStyleLoaded()) onState('failed'); });
+  map.on('error', () => {
+    if (!map.isStyleLoaded()) onState('failed');
+  });
   return {
     move(lon, lat, zoom) {
       const to = `${lon} ${lat} ${zoom}`;
@@ -44,7 +64,13 @@ export function streetMap(host: HTMLElement, onState: (state: 'shown' | 'failed'
       map.jumpTo({ center: [lon, lat], zoom });
       map.redraw();
     },
-    resize() { last = ''; map.resize(); },
-    destroy() { map.remove(); box.remove(); },
+    resize() {
+      last = '';
+      map.resize();
+    },
+    destroy() {
+      map.remove();
+      box.remove();
+    },
   };
 }

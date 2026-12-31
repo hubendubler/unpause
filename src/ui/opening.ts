@@ -1,69 +1,155 @@
-/** What happens when a ride opens: the whole ride, then the forgotten pause, then its repair. */
+/** Reads files and switches between the start page and a ride. */
 
 import { batch } from '@preact/signals';
-import type { OpenRide } from '../engine/engine';
+import { FitError } from '../core/fit-file';
 import { engine } from '../engine/client';
-import { animate, stillness } from './motion';
+import type { OpenRide } from '../engine/engine';
+import { show } from './edit';
+import { animate, prefersReducedMotion } from './motion';
 import { focus, setPace, wide } from './stage';
-import { lead, mainGroups, opening, pauses, problem, read, recordedPieces, ride, selected, show, suggestedPieces } from './store';
-
-let finish: (() => void) | null = null;
-/** Any touch ends the show: the result appears at once and the view stays under the finger. */
-export function interrupt() { finish?.(); }
-
-function after(ms: number, then: () => void): () => void {
-  let t0 = -1;
-  return animate(now => { if (t0 < 0) t0 = now; if (now - t0 < ms) return true; then(); return false; });
-}
-
-function present(r: OpenRide) {
-  finish?.();
-  wide.value = false;
-  const repaired = suggestedPieces(r), still = stillness();
-  // In one step, so that the stage starts from the recording and not from the repair.
-  const first = batch(() => {
-    show(r, repaired);
-    const src = lead.value === 'ridden' ? mainGroups.value[0]?.src : undefined;
-    if (src !== undefined && !still) show(r, recordedPieces(r));
-    return src;
-  });
-  if (first === undefined) return;
-  const p = r.ride.recorded[first], look = (ms: number) => focus(p.start - r.t0, p.end - r.t0, ms);
-  const pick = () => { selected.value = pauses.value.find(q => q.src === first)?.id ?? null; };
-  if (still) { look(0); pick(); return; }
-
-  let stop = () => {};
-  finish = () => { finish = null; stop(); setPace(200); pauses.value = repaired; pick(); };
-  stop = after(900, () => {
-    look(1100);
-    stop = after(1250, () => {
-      setPace(1300);
-      pauses.value = repaired;
-      stop = after(1300, () => { finish = null; pick(); });
-    });
-  });
-}
-
-/** Changes the page. Where the browser can, the road widens into the timeline. */
-function turn(change: () => void) {
-  if (!document.startViewTransition || stillness()) { change(); return; }
-  document.startViewTransition(async () => { change(); await new Promise(r => setTimeout(r)); });
-}
+import {
+  lead,
+  mainGroups,
+  opening,
+  pauses,
+  problem,
+  recordedPieces,
+  ride,
+  selected,
+  suggestedPieces,
+} from './store';
 
 export async function openFile(file: File) {
-  const r = await read(file);
-  if (r) turn(() => { present(r); scrollTo(0, 0); });
+  const openRide = await read(file);
+  if (openRide) changePage(() => present(openRide));
 }
 
 export async function openSample() {
   opening.value = 'sample';
-  try { const r = await engine.sample(); turn(() => { present(r); scrollTo(0, 0); }); }
-  catch (e) { problem.value = { name: 'The sample ride', kind: 'unknown', detail: (e as Error).message }; }
-  finally { opening.value = null; }
+  try {
+    const openRide = await engine.openSample();
+    changePage(() => present(openRide));
+  } catch (error) {
+    problem.value = { name: 'The sample ride', kind: 'unknown', detail: (error as Error).message };
+  } finally {
+    opening.value = null;
+  }
 }
 
+/** Goes back to the start page. */
 export function leave() {
-  finish?.();
+  finishPresentation?.();
   wide.value = false;
-  turn(() => { ride.value = null; problem.value = null; scrollTo(0, 0); });
+  changePage(() => {
+    ride.value = null;
+    problem.value = null;
+  });
+}
+
+let lastReadId = 0;
+
+/** Returns null if the file cannot be used. The reason is then in `problem`. */
+async function read(file: File): Promise<OpenRide | null> {
+  const id = ++lastReadId;
+  // If another file is opened in the meantime, this one is ignored.
+  const isLast = () => id === lastReadId;
+  // Most files are read so quickly that a message would only flicker.
+  const showMessage = setTimeout(() => {
+    if (isLast()) opening.value = file.name;
+  }, 250);
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const openRide = await engine.open(file.name, bytes);
+    if (!isLast()) return null;
+    if (openRide.ride.isWahoo || openRide.ride.hasPausedSamples) return openRide;
+    problem.value = { name: file.name, kind: 'other-device' };
+  } catch (error) {
+    const kind = error instanceof FitError ? error.problem : 'unknown';
+    if (isLast()) problem.value = { name: file.name, kind, detail: (error as Error).message };
+  } finally {
+    clearTimeout(showMessage);
+    if (isLast()) opening.value = null;
+  }
+  return null;
+}
+
+/** Switches between the start page and a ride, with an animation if the browser can do that. */
+function changePage(change: () => void) {
+  const changeAndScroll = () => {
+    change();
+    scrollTo(0, 0);
+  };
+  if (!document.startViewTransition || prefersReducedMotion()) {
+    changeAndScroll();
+    return;
+  }
+  document.startViewTransition(async () => {
+    changeAndScroll();
+    await new Promise(resolve => setTimeout(resolve)); // until Preact has rendered the page
+  });
+}
+
+/** Set while the presentation runs. Skips the rest of it. */
+let finishPresentation: (() => void) | null = null;
+
+/** Ends the presentation because the rider has touched something. The view stays where it is, and the result is shown at once. */
+export function interrupt() {
+  finishPresentation?.();
+}
+
+/** Shows the ride as it was recorded, moves to the forgotten pause and then animates its repair. */
+function present(openRide: OpenRide) {
+  finishPresentation?.();
+  wide.value = false;
+
+  const repaired = suggestedPieces(openRide);
+  const isAnimated = !prefersReducedMotion();
+  const src = batch(() => {
+    show(openRide, repaired);
+    const found = lead.value === 'ridden' ? mainGroups.value[0]?.src : undefined;
+    if (found !== undefined && isAnimated) show(openRide, recordedPieces(openRide));
+    return found;
+  });
+  if (src === undefined) return;
+
+  const { start, end } = openRide.ride.recorded[src];
+  const focusPause = (duration: number) => focus(start - openRide.t0, end - openRide.t0, duration);
+  const selectPause = () => {
+    selected.value = pauses.value.find(pause => pause.src === src)?.id ?? null;
+  };
+  if (!isAnimated) {
+    focusPause(0);
+    selectPause();
+    return;
+  }
+
+  let cancelNextStep = after(900, () => {
+    focusPause(1100);
+    cancelNextStep = after(1250, () => {
+      setPace(1300);
+      pauses.value = repaired;
+      cancelNextStep = after(1300, () => {
+        finishPresentation = null;
+        selectPause();
+      });
+    });
+  });
+  finishPresentation = () => {
+    finishPresentation = null;
+    cancelNextStep();
+    setPace(200);
+    pauses.value = repaired;
+    selectPause();
+  };
+}
+
+/** Like setTimeout, but it does not run while the page is in the background. Returns a function that cancels it. */
+function after(milliseconds: number, run: () => void): () => void {
+  let start: number | null = null;
+  return animate(now => {
+    start ??= now;
+    if (now - start < milliseconds) return true;
+    run();
+    return false;
+  });
 }

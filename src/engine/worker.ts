@@ -1,30 +1,33 @@
-import { FitError } from '../core/codec';
-import type { Pause } from '../core/pauses';
-import { Engine } from './engine';
+/** Runs the engine in a web worker, so that long calculations do not block the page. */
 
-export type Request =
-  | { id: number; do: 'open'; name: string; bytes: Uint8Array }
-  | { id: number; do: 'sample' }
-  | { id: number; do: 'save'; pauses: Pause[] };
-export type Response = { id: number; ok: true; value: unknown } | { id: number; ok: false; problem: string; detail: string };
+import { FitError } from '../core/fit-file';
+import { Engine } from './engine';
+import { type EngineRequest, type EngineResponse, handleRequest } from './requests';
 
 const engine = new Engine();
 
-/** All typed arrays in a value. They are handed over instead of copied, which takes no time at all. */
-function buffersOf(value: unknown, found = new Set<ArrayBuffer>()): Set<ArrayBuffer> {
-  if (ArrayBuffer.isView(value)) found.add(value.buffer as ArrayBuffer);
-  else if (value && typeof value === 'object') for (const v of Object.values(value)) buffersOf(v, found);
-  return found;
-}
-
-self.onmessage = (e: MessageEvent<Request>) => {
-  const q = e.data;
+self.onmessage = (event: MessageEvent<{ id: number; request: EngineRequest }>) => {
+  const { id, request } = event.data;
   try {
-    const value = q.do === 'open' ? engine.open(q.name, q.bytes) : q.do === 'sample' ? engine.sample() : engine.save(q.pauses);
-    postMessage({ id: q.id, ok: true, value } satisfies Response, { transfer: [...buffersOf(value)] });
+    const result = handleRequest(engine, request);
+    respond({ type: 'result', id, result }, findBuffers(result));
   } catch (error) {
-    const problem = error instanceof FitError ? error.problem : 'unknown';
-    postMessage({ id: q.id, ok: false, problem, detail: String((error as Error)?.message ?? error) } satisfies Response);
+    const problem = error instanceof FitError ? error.problem : null;
+    const message = error instanceof Error ? error.message : String(error);
+    respond({ type: 'error', id, problem, message });
   }
 };
-postMessage({ id: 0, ok: true, value: 'ready' } satisfies Response);
+
+/** The buffers in `transfer` are moved to the page instead of being copied. */
+function respond(response: EngineResponse, transfer: ArrayBuffer[] = []) {
+  postMessage(response, { transfer });
+}
+
+/** Finds the buffers of all typed arrays in an object. */
+function findBuffers(value: unknown): ArrayBuffer[] {
+  if (ArrayBuffer.isView(value)) return [value.buffer as ArrayBuffer];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.values(value).flatMap(child => findBuffers(child));
+}
+
+respond({ type: 'ready' });
