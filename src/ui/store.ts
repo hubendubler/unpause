@@ -2,7 +2,7 @@
 
 import { batch, computed, signal } from '@preact/signals';
 import { FitError, type FitProblem } from '../core/codec';
-import { LONG_STOP, MIN_STOP, type Movement, type Pause, shorten, type Stop } from '../core/pauses';
+import { LONG_STOP, MIN_STOP, type Movement, type Pause, shorten, standstills, type Stop } from '../core/pauses';
 import type { Totals } from '../core/ride';
 import { indexAt } from '../core/samples';
 import { engine } from '../engine/client';
@@ -22,8 +22,10 @@ export const pauses = signal<Piece[]>([]);
 export const selected = signal<string | null>(null);
 /** Set while the choice was made on the timeline or the map and not in a list. Its row can then be out of sight, so it gets a card of its own. */
 export const picked = signal<{ /** A long stop that is not paused, or was not when it was picked. */ stop: Stop | null } | null>(null);
+/** While this is on, the next drag over the timeline draws a pause instead of moving the view. */
+export const adding = signal(false);
 /** Picks a pause, a stop or nothing on the timeline or the map. */
-export function pickAt(id: string | null, stop: Stop | null = null) { batch(() => { selected.value = id; picked.value = id || stop ? { stop } : null; }); }
+export function pickAt(id: string | null, stop: Stop | null = null) { batch(() => { adding.value = false; selected.value = id; picked.value = id || stop ? { stop } : null; }); }
 export const opening = signal<string | null>(null);
 export const problem = signal<{ name: string; kind: Problem; detail?: string } | null>(null);
 /** True while an edge follows the pointer, so numbers follow without easing. */
@@ -56,7 +58,13 @@ function tidy(list: Piece[]): Piece[] {
   return out;
 }
 
-const same = (a: Pause[], b: Pause[]) => a.length === b.length && a.every((p, i) => p.start === b[i].start && p.end === b[i].end);
+/** `list` with one more pause. Those that it touches become one with it, all others stay as they are. */
+function insert(list: Piece[], p: Piece): Piece[] {
+  const near = list.filter(x => x.end >= p.start && x.start <= p.end);
+  return [...list.filter(x => !near.includes(x)), ...tidy([...near, p])].sort((a, b) => a.start - b.start);
+}
+
+export const same = (a: Pause[], b: Pause[]) => a.length === b.length && a.every((p, i) => p.start === b[i].start && p.end === b[i].end);
 export const changed = computed(() => !!ride.value && !same(pauses.value, ride.value.ride.recorded));
 
 const pieces = (list: Pause[], src: number): Piece[] => list.map((p, i) => ({ ...p, src, id: i ? `${src}.${i}` : `${src}` }));
@@ -116,6 +124,17 @@ export const stops = computed<Stop[]>(() => {
 });
 /** The pause that covers a stop by now, if any. */
 export const pauseOver = (q: Stop, list = pauses.value) => list.find(p => p.start <= q.start + 60 && p.end >= q.end - 60);
+
+const still = computed<Stop[]>(() => (ride.value ? standstills(ride.value.chart.levels[0]) : []));
+/** Every standstill, however short, that comes within `reach` of a second. Here and in the result, seconds count from the start of the ride. */
+export function stillNear(t: number, reach: number): Stop[] {
+  const all = still.value;
+  let lo = 0, hi = all.length;
+  while (lo < hi) { const m = (lo + hi) >>> 1; if (all[m].end < t - reach) lo = m + 1; else hi = m; }
+  hi = lo;
+  while (hi < all.length && all[hi].start <= t + reach) hi++;
+  return all.slice(lo, hi);
+}
 
 /** What the page leads with: riding during pauses, stops without one, or nothing much. */
 export const lead = computed<'ridden' | 'stops' | 'none'>(() => {
@@ -196,14 +215,24 @@ export function include(src: number, movement: Movement) {
 export function remove(id: string) { commit(pauses.value.filter(p => p.id !== id)); }
 
 let added = 0;
+export const newId = () => `new${++added}`;
+
+/** A pause of at least `least` seconds. If it lies mostly in a recorded one, it belongs to that. */
+function piece(id: string, q: Stop, least: number): Piece {
+  const r = ride.value!, stop = lastClosedEnd(r), start = Math.round(Math.max(r.t0, Math.min(q.start, stop - least))), end = Math.round(Math.max(start + least, Math.min(q.end, stop)));
+  return { id, src: r.ride.recorded.findIndex(p => Math.min(p.end, end) - Math.max(p.start, start) > (end - start) / 2), start, end, open: false, manual: true, endManual: true };
+}
+
+/** `base` with a new pause between two moments, and the pause that now covers them. Pauses it runs into become one with it. */
+export function withNew(base: Piece[], id: string, a: number, b: number): [list: Piece[], covering: Piece] {
+  const p = piece(id, { start: Math.min(a, b), end: Math.max(a, b) }, 1), list = insert(base, p);
+  return [list, list.find(x => x.start <= p.start && x.end >= p.end)!];
+}
+
 /** Adds pauses and returns the one that now holds the first of them. */
 export function add(...stops: Stop[]): Piece {
-  const r = ride.value!, stop = lastClosedEnd(r);
-  const fresh = stops.map((q): Piece => {
-    const start = Math.round(Math.max(r.t0, Math.min(q.start, stop - MIN_STOP)));
-    return { id: `new${++added}`, src: -1, start, end: Math.round(Math.max(start + MIN_STOP, Math.min(q.end, stop))), open: false, manual: true, endManual: true };
-  });
-  commit(tidy([...pauses.value, ...fresh]));
+  const fresh = stops.map(q => piece(newId(), q, MIN_STOP));
+  commit(fresh.reduce(insert, pauses.value));
   return pauses.value.find(p => p.start <= fresh[0].start && p.end >= fresh[0].end)!;
 }
 
@@ -217,7 +246,7 @@ export function release(q: Stop) {
 }
 
 /** A closed pause has to end before the ride does. */
-const lastClosedEnd = (r: OpenRide) => (pauses.value.find(p => p.open)?.start ?? r.t0 + r.length) - 1;
+export const lastClosedEnd = (r: OpenRide) => (pauses.value.find(p => p.open)?.start ?? r.t0 + r.length) - 1;
 
 /** Moves one edge of a pause within `base`. Pauses it runs into become part of it. */
 export function moveEdge(base: Piece[], id: string, edge: 'start' | 'end', to: number): Piece[] {

@@ -7,7 +7,7 @@ import { effect, signal } from '@preact/signals';
 import type { Totals } from '../core/ride';
 import type { OpenRide } from '../engine/engine';
 import { animate, clamp, easeInOut, easeOut, flight, invalidate, mix, type Painter, stillness } from './motion';
-import { dragging, type Piece, pauses, ride, totals } from './store';
+import { add, dragging, type Piece, pauses, ride, totals } from './store';
 
 /** Visible stretch, in seconds since the start of the ride. */
 export const view = { from: 0, to: 1 };
@@ -187,6 +187,14 @@ effect(() => {
   if (r !== staged) { staged = r; reset(r, list, sums); const { lo, hi } = limits(); setView(lo, hi); return; }
   play(r, list, sums);
 });
+
+/** Adds a pause of a handy size around a second of the ride, to be adjusted from there. It keeps clear of the pauses in view. */
+export function addAround(t: number): Piece {
+  const { t0 } = ride.peek()!, far = (q: number[]) => Math.max(q[0] - t, t - q[1], 0);
+  const room = ridden().map(([a, b]) => [Math.max(a, view.from), Math.min(b, view.to)]).filter(([a, b]) => b - a > 12).sort((p, q) => far(p) - far(q))[0] ?? [view.from, view.to];
+  const half = Math.min(clamp((view.to - view.from) * 0.1, 5, 300), (room[1] - room[0]) * 0.4), at = t0 + clamp(t, room[0] + half * 1.2, room[1] - half * 1.2);
+  return add({ start: at - half, end: at + half });
+}
 
 /** Shows a pause with some riding on both sides. */
 export function focus(a: number, b: number, ms?: number) {

@@ -99,6 +99,23 @@ export function findStops(s: Samples): Stop[] {
   return stops.filter(([i, j]) => samePlace(s, i, j - 1)).map(([i, j]) => ({ start: s.time[i], end: s.time[j - 1] + 1 })).filter(q => q.end - q.start >= LONG_STOP);
 }
 
+/**
+ * Every standstill in speeds taken once a second, in m/s. Start and end are places in `speed`.
+ * As above, riding off takes more speed than coming to rest, and a brief wobble does not end a standstill.
+ */
+export function standstills(speed: ArrayLike<number>): Stop[] {
+  const out: Stop[] = [];
+  let start = -1, last = 0;
+  const close = (end: number) => { if (end - start >= MIN_STOP) out.push({ start, end }); start = -1; };
+  for (let i = 0; i < speed.length; i++) {
+    const v = speed[i] * 1000;
+    if (v < V_OFF) { if (start < 0) start = i; last = i; }
+    else if (start >= 0 && (v >= V_ON || i - last > MIN_STOP)) close(i - last > MIN_STOP ? last + 1 : i);
+  }
+  if (start >= 0) close(last + 1);
+  return out;
+}
+
 /** Same position and altitude, give or take. Air pressure alone can shift the altitude by several metres an hour. */
 function samePlace(s: Samples, i: number, j: number): boolean {
   if (s.alt[i] !== NONE && s.alt[j] !== NONE && Math.abs(s.alt[i] - s.alt[j]) / 5 > 8 + (s.time[j] - s.time[i]) / 400) return false;

@@ -1,47 +1,55 @@
-/** Moving one end of a pause with the pointer, on the timeline as well as on the map. */
+/** What the pointer can pull at: one end of a pause, on the timeline as well as on the map, or a new pause. */
 
-import { signal } from '@preact/signals';
+import { batch, signal } from '@preact/signals';
 import { hover, repaint } from './stage';
-import { commit, dragging, moveEdge, pickAt, type Piece, pauses, ride, selected } from './store';
+import { adding, commit, dragging, moveEdge, newId, pickAt, picked, type Piece, pauses, ride, same, selected, stillNear, withNew } from './store';
 
 export type Edge = 'start' | 'end';
 
 /** The end that is held right now, and the recorded pause it lies in, if any. */
 export const held = signal<{ id: string; edge: Edge; from: number; to: number } | null>(null);
 
-export class EdgeDrag {
-  private readonly base: Piece[];
-  /** Moments an end clicks into, in FIT seconds. */
+abstract class Pull {
+  /** The pauses as they were. One step of undo leads back to them. */
+  protected readonly base = pauses.value;
+  /** Moments an end clicks into, in FIT seconds: where the rider really stopped or rode off, and where the device put them. */
   readonly marks: number[];
-  /** Where the end was when it was taken, in seconds since the start. */
-  readonly start: number;
+  /** Where the pull began, in seconds since the start. */
+  abstract readonly start: number;
   private done = false;
 
-  constructor(readonly id: string, readonly edge: Edge, private readonly onDrop: () => void) {
-    const r = ride.value!, piece = pauses.value.find(p => p.id === id)!;
-    this.base = pauses.value;
-    this.start = piece[edge] - r.t0;
+  constructor(private readonly onDrop: () => void) {
+    const { recorded, found } = ride.value!.ride;
+    this.marks = [...found.flatMap(f => [f.movement.start, f.movement.end, ...f.movement.stops.flat()]), ...recorded.flatMap(p => [p.start, p.end])];
     hover.t = null;
-    if (selected.value !== id) pickAt(id);
     dragging.value = true;
-    // Ends click into place where the rider really stopped or rode off, and where the device put them.
-    this.marks = [...r.ride.found.flatMap(f => [f.movement.start, f.movement.end, ...f.movement.stops.flat()]), ...r.ride.recorded.flatMap(p => [p.start, p.end])];
-    const own = r.ride.recorded[piece.src];
-    held.value = { id, edge, from: (own?.start ?? piece.start) - r.t0, to: (own?.end ?? piece.end) - r.t0 };
     addEventListener('keydown', this.escape, true);
     repaint();
   }
 
-  /** Moves the end to second `t` since the start, or to a mark within `reach` seconds. */
+  /** The pauses with the pointer at FIT second `at`. */
+  protected abstract pulled(at: number): Piece[];
+
+  /** Moves to second `t` since the start, or to a mark within `reach` seconds. */
   move(t: number, reach: number) {
     if (this.done) return;
-    const at = ride.value!.t0 + t, mark = this.marks.reduce((m, k) => (Math.abs(k - at) < Math.abs(m - at) ? k : m), Infinity);
-    const next = moveEdge(this.base, this.id, this.edge, Math.abs(mark - at) < reach ? mark : at);
-    const now = pauses.value.find(p => p.id === this.id), then = next.find(p => p.id === this.id);
-    if (now?.start !== then?.start || now?.end !== then?.end || next.length !== pauses.value.length) pauses.value = next;
+    batch(() => {
+      const next = this.pulled(this.click(t, reach));
+      if (!same(next, pauses.value)) pauses.value = next;
+    });
   }
 
-  /** Lets go, or puts the end back where it was. */
+  /** Second `t` as FIT second, or the closest mark within `reach`. Of the standstills, those count that are wide enough to be seen. */
+  protected click(t: number, reach: number): number {
+    const { t0 } = ride.value!, at = t0 + t;
+    let best = at, least = reach;
+    for (const m of [...this.marks, ...stillNear(t, reach).filter(q => q.end - q.start > reach / 2).flatMap(q => [t0 + q.start, t0 + q.end])]) {
+      if (Math.abs(m - at) < least) { least = Math.abs(m - at); best = m; }
+    }
+    return best;
+  }
+
+  /** Lets go, or puts everything back as it was. */
   drop(keep: boolean) {
     if (this.done) return;
     this.done = true;
@@ -54,4 +62,44 @@ export class EdgeDrag {
   }
 
   private escape = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.stopPropagation(); this.drop(false); } };
+}
+
+/** Moves one end of a pause. */
+export class EdgeDrag extends Pull {
+  readonly start: number;
+
+  constructor(readonly id: string, readonly edge: Edge, onDrop: () => void) {
+    super(onDrop);
+    const r = ride.value!, piece = this.base.find(p => p.id === id)!, own = r.ride.recorded[piece.src];
+    this.start = piece[edge] - r.t0;
+    if (selected.value !== id) pickAt(id);
+    held.value = { id, edge, from: (own?.start ?? piece.start) - r.t0, to: (own?.end ?? piece.end) - r.t0 };
+  }
+
+  protected pulled(at: number) { return moveEdge(this.base, this.id, this.edge, at); }
+}
+
+/** Draws a new pause, from where the pointer came down to wherever it goes. */
+export class Drawing extends Pull {
+  readonly start: number;
+  private readonly from: number;
+  private readonly id = newId();
+  private readonly before = { id: selected.value, picked: picked.value };
+
+  constructor(t: number, reach: number, onDrop: () => void) {
+    super(onDrop);
+    this.from = this.click(t, reach);
+    this.start = t;
+  }
+
+  protected pulled(at: number) {
+    const [list, { id }] = withNew(this.base, this.id, this.from, at);
+    if (selected.value !== id) { selected.value = id; picked.value = { stop: null }; }
+    return list;
+  }
+
+  override drop(keep: boolean) {
+    super.drop(keep);
+    if (keep) adding.value = false; else batch(() => { selected.value = this.before.id; picked.value = this.before.picked; });
+  }
 }

@@ -10,11 +10,11 @@ import { inset } from './map';
 import { interrupt } from './opening';
 import { ProblemNote } from './problem';
 import { RouteCard } from './routecard';
-import { prepare, save, saved, savedName, saveProblem, saving } from './save';
+import { hosted, prepare, save, saved, savedName, saveProblem, saving } from './save';
 import { Pause, Up } from './sign';
-import { focus, showAll, shown, view, wide, zoom, zoomed } from './stage';
+import { addAround, focus, showAll, shown, view, wide, zoom, zoomed } from './stage';
 import {
-  add, canRedo, canUndo, changed, choose, dragging, forgotten, type Group, include, lead, mainGroups, minorGroups, others, pauseOver, pauses, picked, type Piece, redo, release, remove,
+  add, adding, canRedo, canUndo, changed, choose, dragging, forgotten, type Group, include, lead, mainGroups, minorGroups, others, pauseOver, pauses, picked, type Piece, redo, release, remove,
   selected, stops, totals, undo,
 } from './store';
 import { Overview, Timeline } from './timeline';
@@ -24,6 +24,7 @@ const many = (n: number, one: string, more: string) => (n === 1 ? one : `${n} ${
 /** Shows a pause in the timeline and opens its controls, in the list or in the card this was pressed in. */
 function pick(r: OpenRide, p: Piece, from?: EventTarget | null) {
   interrupt();
+  adding.value = false;
   selected.value = p.id;
   if (!(from as Element | null)?.closest('.picked')) picked.value = null;
   focus(p.start - r.t0, p.end - r.t0);
@@ -48,9 +49,9 @@ function finding(r: OpenRide): [title: string, text: string] {
   return ['No forgotten pause in this ride', 'Every pause fits a real stop. You can still change them below.'];
 }
 
-function Stat({ name, value, unit: u, change }: { name: string; value: string; unit?: string; change: string | null }) {
+function Stat({ name, value, unit: u, change, extra }: { name: string; value: string; unit?: string; change: string | null; extra?: boolean }) {
   return (
-    <div class="stat">
+    <div class={extra ? 'stat extra' : 'stat'}>
       <dt>{name}</dt>
       <dd><span class="value">{value}{u && <small> {u}</small>}</span>{change && <span class={`change${change.startsWith('+') ? '' : ' less'}`}>{change}</span>}</dd>
     </div>
@@ -58,14 +59,28 @@ function Stat({ name, value, unit: u, change }: { name: string; value: string; u
 }
 
 function Stats({ r }: { r: OpenRide }) {
+  const box = useRef<HTMLDivElement>(null);
+  // The paused time is an extra. It gives way if it would cost another row.
+  useLayoutEffect(() => {
+    const el = box.current!, fit = () => {
+      el.classList.remove('tight');
+      const all = el.offsetHeight;
+      el.classList.add('tight');
+      if (el.offsetHeight === all) el.classList.remove('tight');
+    };
+    const size = new ResizeObserver(fit);
+    size.observe(el);
+    return () => size.disconnect();
+  }, [r, miles.value]);
   const t = shown.value ?? r.stored, o = r.stored, pace = (x: typeof o) => (x.timer ? x.distance / x.timer : 0);
   const delta = (by: number, text: (x: number) => string, least: number) => (Math.abs(by) < least ? null : (by > 0 ? '+' : '\u2212') + text(Math.abs(by)));
   const digits = inUnits(t.distance) >= 100 ? 1 : 2, step = miles.value ? 1609 : 1000;
   return (
-    <div class="stats">
+    <div class="stats" ref={box}>
       <dl>
         <Stat name="Distance" value={km(t.distance, digits)} unit={unit()} change={delta(t.distance - o.distance, km, step / 200)} />
-        <Stat name="Ride time" value={hms(t.timer)} change={delta(t.timer - o.timer, short, 1)} />
+        <Stat name="Moving time" value={hms(t.timer)} change={delta(t.timer - o.timer, short, 1)} />
+        <Stat extra name="Paused time" value={hms(t.elapsed - t.timer)} change={null} />
         <Stat name="Average speed" value={speed(pace(t))} unit={speedUnit()} change={delta(pace(t) - pace(o), speed, 0.0139)} />
         <Stat name="Climbing" value={climb(t.ascent)} unit={climbUnit()} change={delta(t.ascent - o.ascent, climb, 1)} />
         <Stat name="Calories" value={whole(t.kcal)} change={delta(t.kcal - o.kcal, whole, 1)} />
@@ -75,7 +90,15 @@ function Stats({ r }: { r: OpenRide }) {
   );
 }
 
-function Band() {
+/** Switches drawing on and off. The keyboard cannot draw, so it adds a pause in the middle of the view. */
+function addPause(r: OpenRide, e: MouseEvent) {
+  interrupt();
+  if (!e.detail) { pick(r, addAround((view.from + view.to) / 2)); return; }
+  adding.value = !adding.value;
+  if (adding.value) document.querySelector('.band')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function Band({ r }: { r: OpenRide }) {
   const chart = useRef<HTMLDivElement>(null), strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const a = new Timeline(chart.current!), b = new Overview(strip.current!);
@@ -86,12 +109,13 @@ function Band() {
       <div class="tools">
         <button type="button" class="tool" aria-label="Undo" title="Undo" disabled={!canUndo.value} onClick={undo}><Icon name="undo" /></button>
         <button type="button" class="tool" aria-label="Redo" title="Redo" disabled={!canRedo.value} onClick={redo}><Icon name="redo" /></button>
+        <button type="button" class="tool new" aria-pressed={adding.value} title="Press, then drag over the timeline. Or just hold Shift and drag." aria-label="Add a pause" onClick={e => addPause(r, e)}><Icon name="plus" /><span class="full">Add a pause</span><span class="brief">Pause</span></button>
         <span class="gap" />
         <button type="button" class="tool text" disabled={!zoomed.value} onClick={() => { interrupt(); showAll(); }}>Whole ride</button>
         <button type="button" class="tool" aria-label="Zoom out" title="Zoom out" disabled={!zoomed.value} onClick={() => { interrupt(); zoom(2); }}><Icon name="minus" /></button>
         <button type="button" class="tool" aria-label="Zoom in" title="Zoom in" onClick={() => { interrupt(); zoom(0.5); }}><Icon name="plus" /></button>
       </div>
-      <div class="chart" ref={chart} tabIndex={0} role="group" aria-label="Speed over time. Arrow keys move, plus and minus zoom." />
+      <div class="chart" ref={chart} tabIndex={0} role="group" aria-label="Speed over time. Arrow keys move, plus and minus zoom, Delete removes the chosen pause." />
       <div class="strip" ref={strip} aria-hidden="true" />
     </section>
   );
@@ -238,11 +262,6 @@ function Main({ r }: { r: OpenRide }) {
 
 function Lists({ r }: { r: OpenRide }) {
   const main = mainGroups.value, minor = minorGroups.value, rest = others.value;
-  const addHere = () => {
-    interrupt();
-    const span = view.to - view.from, mid = r.t0 + (view.from + view.to) / 2, half = Math.max(5, Math.min(300, span * 0.1));
-    pick(r, add({ start: mid - half, end: mid + half }));
-  };
   const time = (list: Piece[]) => <span class="long">{words(list.reduce((a, p) => a + p.end - p.start, 0))}</span>;
   return (
     <section class="lists rest" aria-label="Pauses">
@@ -258,7 +277,7 @@ function Lists({ r }: { r: OpenRide }) {
           <ul class="rows">{rest.map(p => <PauseRow key={p.id} r={r} p={p} />)}</ul>
         </Fold>
       )}
-      <p class="act"><button type="button" class="soft" onClick={addHere}><Icon name="plus" />Add a pause</button></p>
+      <p class="act"><button type="button" class={adding.value ? 'soft strong' : 'soft'} aria-pressed={adding.value} onClick={e => addPause(r, e)}><Icon name="plus" />Add a pause</button>{adding.value && <span class="next">Now drag over the timeline.</span>}</p>
     </section>
   );
 }
@@ -273,6 +292,9 @@ function SaveBar() {
   );
 }
 
+/** The app itself, for those who see it on claude.ai. */
+const Home = () => <a href="https://hubendubler.github.io/unpause/" target="_blank" rel="noopener">hubendubler.github.io/unpause</a>;
+
 function SavedDialog({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
   const box = useRef<HTMLDialogElement>(null), s = saved.value;
   useEffect(() => { if (s) box.current?.showModal(); else box.current?.close(); }, [s]);
@@ -286,7 +308,7 @@ function SavedDialog({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
             <span class="from"><span class="struck">Pause</span></span>
           </div>
           <h2 id="saved">{s.how === 'shared' ? 'Ride handed over' : 'Ride saved'}</h2>
-          <p><b class="file">{s.name}</b>{s.how === 'zip' && ' holds the repaired .fit file. Open it once to unpack it.'}</p>
+          <p><b class="file">{s.name}</b>{s.how === 'zip' && <> holds the repaired .fit file, because claude.ai does not save that type. Open it once to unpack it. <Home /> saves the .fit itself.</>}</p>
           {r.madeUp ? <p>This ride is made up, so better not upload it anywhere.</p> : (
             <>
               <p>To replace the ride online:</p>
@@ -337,7 +359,7 @@ export function Editor({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
         <SaveBar />
       </div>
       <Stats r={r} />
-      <Band />
+      <Band r={r} />
       <div class="lower">
         <Main r={r} />
         {r.route.points > 20 && <RouteCard key={r.name + r.t0} r={r} />}
@@ -345,6 +367,7 @@ export function Editor({ r, onLeave }: { r: OpenRide; onLeave(): void }) {
         <Lists r={r} />
         <footer>
           <p>The ride never leaves this device. The saved file is {savedName()}; the original stays as it is.</p>
+          {hosted && <p>claude.ai does not save .fit files, so this preview packs them in a .zip. <Home /> saves the .fit itself.</p>}
           <p>Restored distance, climbing and calories are estimates based on the rest of the ride.</p>
           <p>Unpause is not affiliated with Wahoo Fitness or Strava.</p>
         </footer>

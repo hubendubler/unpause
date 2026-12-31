@@ -3,7 +3,7 @@ import { useEffect } from 'preact/hooks';
 import { Editor } from './editor';
 import { interrupt, leave, openFile } from './opening';
 import { Start } from './start';
-import { opening, pickAt, redo, remove, ride, selected, undo } from './store';
+import { adding, opening, pickAt, redo, remove, ride, selected, undo } from './store';
 
 export const dropping = signal(false);
 
@@ -43,7 +43,7 @@ function useKeys() {
       if (!ride.value || (e.target as Element).closest?.('input[type=text], dialog')) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); interrupt(); if (e.shiftKey) redo(); else undo(); }
       else if (e.ctrlKey && e.key === 'y') { e.preventDefault(); redo(); }
-      else if (e.key === 'Escape') pickAt(null);
+      else if (e.key === 'Escape') { if (adding.value) adding.value = false; else pickAt(null); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selected.value && (e.target as Element).closest?.('.chart')) { e.preventDefault(); remove(selected.value); }
     };
     addEventListener('keydown', key);

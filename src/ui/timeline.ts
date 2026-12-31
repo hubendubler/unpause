@@ -1,19 +1,34 @@
 /** The speed chart on its strip of road, and everything a pointer can do to it. */
 
 import { effect } from '@preact/signals';
+import { h, render } from 'preact';
+import { MIN_STOP } from '../core/pauses';
 import { indexAt } from '../core/samples';
 import type { ChartData, OpenRide } from '../engine/engine';
-import { clock, dayMark, miles, reach, short, speed, speedScale, speedUnit, when } from './format';
+import { Icon } from './controls';
+import { clock, dayMark, miles, reach, short, speed, speedScale, speedUnit, when, words } from './format';
 import { animate, clamp, type Painter } from './motion';
-import { type Edge, EdgeDrag } from './edge';
+import { Drawing, type Edge, EdgeDrag } from './edge';
 import { interrupt } from './opening';
-import { addPainter, coast, covers, type Cover, edition, focus, holdView, hover, limits, MIN_SPAN, point, recovered, repaint, setView, showAll, view, wheelZoom, zoom, zoomed } from './stage';
+import { addAround, addPainter, coast, covers, type Cover, edition, focus, holdView, hover, limits, MIN_SPAN, point, recovered, repaint, setView, showAll, view, wheelZoom, zoom, zoomed } from './stage';
 import { wheelFactor } from './wheel';
-import { dragging, nudge, pauses, pickAt, remove, ride, selected, stops } from './store';
+import { add, adding, dragging, lastClosedEnd, nudge, pauses, pickAt, remove, ride, selected, stillNear, stops } from './store';
 
 export const ROAD = '#2e3033', YELLOW = '#f7b80a';
 const RIDDEN = '#5b5f63', CURVE = '#e4e5e5', CURVE_BACK = '#ffe08a', QUIET = '#b9bbbd', FONT = '"Sofia Sans", system-ui, sans-serif';
 const HEAD = 38, AXIS = 28, NARROW = 7;
+
+/** How far from the pointer something may be to count as meant, in pixels. */
+const MOUSE = 4, FINGER = 14;
+
+/** From second `a` to second `b` of the ride. */
+interface Stretch { a: number; b: number }
+
+/** The stretch that second `t` lies in, or the closest one less than `far` seconds away. */
+function closest<T extends Stretch>(list: T[], t: number, far: number): T | undefined {
+  const off = (q: T) => Math.max(q.a - t, t - q.b, 0), middle = (q: T) => Math.abs(q.a + q.b - 2 * t);
+  return list.filter(q => off(q) < far).sort((p, q) => off(p) - off(q) || middle(p) - middle(q))[0];
+}
 
 /** Speed curve over a stretch of time. Coarser levels fade into finer ones, so zooming never jumps. */
 export function curveOf(c: ChartData, from: number, to: number, X: (t: number) => number, Y: (v: number) => number): { curve: Path2D; area: Path2D } {
@@ -61,6 +76,7 @@ export class Timeline implements Painter {
   private readonly ctx = this.still.getContext('2d', { alpha: false })!;
   private drawn = -1;
   private readonly edges: Record<Edge, { box: HTMLElement; time: HTMLElement; shown: string }>;
+  private readonly bin = document.createElement('button');
   private readonly undo: (() => void)[] = [];
   private w = 0;
   private h = 0;
@@ -86,6 +102,14 @@ export class Timeline implements Painter {
       return { box, time, shown: '' };
     };
     this.edges = { start: edge('start'), end: edge('end') };
+    this.bin.type = 'button';
+    this.bin.className = 'bin';
+    this.bin.title = 'Remove this pause';
+    this.bin.setAttribute('aria-label', 'Remove this pause');
+    this.bin.hidden = true;
+    this.bin.addEventListener('click', () => { if (selected.value) remove(selected.value); host.focus({ preventScroll: true }); });
+    render(h(Icon, { name: 'bin' }), this.bin);
+    host.append(this.bin);
 
     const on = <K extends keyof HTMLElementEventMap>(el: HTMLElement, type: K, f: (e: HTMLElementEventMap[K]) => void, options?: AddEventListenerOptions) => {
       el.addEventListener(type, f, options);
@@ -95,7 +119,7 @@ export class Timeline implements Painter {
     on(host, 'pointermove', e => this.move(e));
     on(host, 'pointerup', e => this.up(e, false));
     on(host, 'pointercancel', e => this.up(e, true));
-    on(host, 'pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) point(null); });
+    on(host, 'pointerleave', e => { if (e.pointerType === 'mouse' && !this.fingers.size) { this.near = 0; this.mouse = null; this.draws = false; point(null); } });
     // The whole band answers to the wheel, with its tools and the small overview.
     on(host.parentElement ?? host, 'wheel', e => this.wheel(e), { passive: false });
     on(host, 'keydown', e => this.key(e));
@@ -111,7 +135,14 @@ export class Timeline implements Painter {
 
     const size = new ResizeObserver(() => { this.resize(); this.paint(); });
     size.observe(host);
-    this.undo.push(() => size.disconnect(), addPainter(this), effect(() => { void selected.value; void miles.value; repaint(); }));
+    this.undo.push(() => size.disconnect(), addPainter(this), effect(() => { void selected.value; void miles.value; repaint(); }),
+      effect(() => { host.classList.toggle('adding', adding.value); if (adding.value) hover.t = null; repaint(); }));
+    // Shift draws as well. The cursor should say so before the mouse moves. Only keys that do something on their own bring up the frame that shows the focus.
+    const keys = (e: KeyboardEvent) => {
+      if (e.key === 'Shift' && this.mouse && !this.fingers.size) this.look(this.mouse, e.type === 'keydown');
+      if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) host.classList.remove('pressed');
+    };
+    for (const type of ['keydown', 'keyup'] as const) { addEventListener(type, keys, true); this.undo.push(() => removeEventListener(type, keys, true)); }
     void document.fonts?.ready.then(() => { this.flag = 0; repaint(); });
   }
 
@@ -141,7 +172,9 @@ export class Timeline implements Painter {
     front.setTransform(1, 0, 0, 1, 0, 0);
     front.drawImage(this.still, 0, 0);
     front.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.paintHover(r, X, Y, floor);
+    this.offer = hover.t === null || dragging.peek() ? null : this.offerAt(hover.t);
+    if (this.offer) this.paintOffer(this.offer, X, floor); else this.paintHover(r, X, Y, floor);
+    if (adding.peek() && hover.t === null && !dragging.peek()) this.plate('Drag over the timeline to add a pause', this.w / 2);
   }
 
   private paintChart(r: OpenRide, X: (t: number) => number, Y: (v: number) => number, floor: number, scale: number) {
@@ -187,7 +220,7 @@ export class Timeline implements Painter {
       ctx.restore();
     }
     this.paintCovers(X, floor);
-    this.paintLabels(r, X, floor);
+    this.paintLabels(r, X, floor, scale);
 
     ctx.font = `500 13px ${FONT}`;
     ctx.textAlign = 'left';
@@ -237,7 +270,7 @@ export class Timeline implements Painter {
   }
 
   /** Says in place what each stretch is, wherever there is room. */
-  private paintLabels(r: OpenRide, X: (t: number) => number, floor: number) {
+  private paintLabels(r: OpenRide, X: (t: number) => number, floor: number, scale: number) {
     const { ctx, w } = this, y = floor - 20;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -262,8 +295,20 @@ export class Timeline implements Painter {
     }
     if (floor < HEAD + 60) return;
     const time = r.ride.samples.time, { gain } = r.live.distance, upTo = (t: number) => gain[Math.min(indexAt(time, r.t0 + t) + 1, gain.length - 1)];
-    ctx.fillStyle = '#000';
-    for (const [from, to] of recovered()) if (room(X(from), X(to)) >= 58) ctx.fillText(reach((upTo(to) - upTo(from)) / 100), middle(X(from), X(to)), y);
+    for (const [from, to] of recovered()) {
+      const metres = (upTo(to) - upTo(from)) / 100, x = middle(X(from), X(to));
+      if (room(X(from), X(to)) < 58 || metres < 10) continue;
+      // Black on yellow, or white where the rider was too slow for the yellow to reach that high.
+      if (this.lowest(r, x - 26, x + 26) * scale > floor - y + 11) { ctx.fillStyle = '#000'; ctx.fillText(reach(metres), x, y); } else this.text(reach(metres), x, y, '#fff', ROAD, 5);
+    }
+  }
+
+  /** The lowest speed between two places on the chart. */
+  private lowest(r: OpenRide, x1: number, x2: number): number {
+    const { levels } = r.chart, from = this.timeAt(x1), to = this.timeAt(x2), k = clamp(Math.floor(Math.log2((to - from) / 32)), 0, levels.length - 1), v = levels[k], step = 2 ** k;
+    let low = Infinity;
+    for (let i = Math.max(0, Math.floor(from / step)); i <= Math.min(v.length - 1, to / step); i++) low = Math.min(low, v[i]);
+    return low;
   }
 
   private paintClock(r: OpenRide, X: (t: number) => number, floor: number) {
@@ -288,7 +333,7 @@ export class Timeline implements Painter {
     if (hover.t === null || dragging.peek()) return;
     const { front: ctx, w } = this, i = Math.floor(clamp(hover.t, 0, r.length - 1)), x = X(i + 0.5);
     if (x < 0 || x > w) return;
-    const v = r.chart.levels[0][i], text = `${when(r, r.t0 + i)}   ${speed(v)} ${speedUnit()}`;
+    const v = r.chart.levels[0][i], text = `${when(r, r.t0 + i)}   ${this.draws ? 'Drag to add a pause' : `${speed(v)} ${speedUnit()}`}`;
     ctx.fillStyle = 'rgba(255,255,255,.75)';
     ctx.fillRect(Math.round(x), HEAD - 8, 1, floor - HEAD + 8);
     ctx.beginPath();
@@ -298,8 +343,19 @@ export class Timeline implements Painter {
     ctx.lineWidth = 2;
     ctx.strokeStyle = ROAD;
     ctx.stroke();
+    this.plate(text, x);
+  }
+
+  /** Where the times of the chosen pause stand, in pixels. */
+  private times: Stretch[] = [];
+
+  /** Says above the chart what is under the pointer, or what a press would do. Keeps clear of the times of the chosen pause. */
+  private plate(text: string, x: number) {
+    const ctx = this.front;
     ctx.font = `600 14px ${FONT}`;
-    const half = ctx.measureText(text).width / 2 + 10, at = clamp(x, half + 6, w - half - 6);
+    const half = ctx.measureText(text).width / 2 + 10, least = half + 6, most = this.w - half - 6;
+    const free = (at: number) => at >= least && at <= most && this.times.every(q => at + half < q.a - 3 || at - half > q.b + 3);
+    const at = [x, least, most, ...this.times.flatMap(q => [q.a - half - 4, q.b + half + 4])].filter(free).sort((p, q) => Math.abs(p - x) - Math.abs(q - x))[0] ?? clamp(x, least, most);
     ctx.fillStyle = '#101112';
     ctx.beginPath();
     ctx.roundRect(at - half, 3, half * 2, 26, 6);
@@ -310,15 +366,44 @@ export class Timeline implements Painter {
     ctx.fillText(text, at, 16.5);
   }
 
+  /** The outline of the pause that a press would add. */
+  private paintOffer({ a, b }: Stretch, X: (t: number) => number, floor: number) {
+    const { front: ctx, w } = this, top = HEAD - 8, high = floor - top, l = Math.max(-4, X(a)), wide = Math.max(3, Math.min(w + 4, X(b)) - l), x = l + wide / 2, y = top + high / 2;
+    ctx.fillStyle = `rgba(255,255,255,${wide < 9 ? 0.6 : 0.13})`;
+    ctx.fillRect(l, top, wide, high);
+    ctx.strokeStyle = '#fff';
+    if (wide >= 9) {
+      ctx.lineCap = 'butt';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.strokeRect(l + 0.75, top + 0.75, wide - 1.5, high - 1.5);
+      ctx.setLineDash([]);
+    }
+    if (wide >= 34) {
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(x - 8, y); ctx.lineTo(x + 8, y);
+      ctx.moveTo(x, y - 8); ctx.lineTo(x, y + 8);
+      ctx.stroke();
+    }
+    this.plate(`${this.near === FINGER ? 'Tap' : 'Click'} to add a pause of ${words(b - a)}`, x);
+  }
+
   /** Keeps the two handles on the edges of the selected pause, and their times apart and inside the view. */
   private placeEdges(r: OpenRide, X: (t: number) => number) {
-    const c = covers.find(x => x.id === selected.peek()), at = { start: c ? X(c.a) : 0, end: c ? X(c.b) : 0 };
+    // While a new pause is about to be drawn, the chosen one steps back.
+    const c = adding.peek() && !dragging.peek() ? undefined : covers.find(x => x.id === selected.peek()), at = { start: c ? X(c.a) : 0, end: c ? X(c.b) : 0 };
     const shown = (['start', 'end'] as const).filter(which => {
       const x = at[which], show = !!c && at.end - at.start >= 10 && x >= -2 && x <= this.w + 2 && !(which === 'end' && c.open);
       if (this.edges[which].box.hidden === show) this.edges[which].box.hidden = !show;
       return show;
     });
-    if (!c || !shown.length) return;
+    // Out of the way while something is being pulled.
+    const bin = !!c && !dragging.peek() && at.end - at.start >= 10 && at.end > 0 && at.start < this.w;
+    if (this.bin.hidden === bin) this.bin.hidden = !bin;
+    this.times = [];
+    if (!c || !(shown.length || bin)) return;
     for (const which of shown) {
       const e = this.edges[which], t = which === 'start' ? c.a : c.b, time = clock(r, r.t0 + t);
       e.box.style.transform = `translate3d(${at[which]}px,0,0)`;
@@ -330,54 +415,101 @@ export class Timeline implements Painter {
       e.box.setAttribute('aria-valuemax', String(r.length));
     }
     // Outside the pause if there is room, otherwise pushed along.
-    const wide = (this.flag ||= this.edges[shown[0]].time.offsetWidth), rim = this.w - wide - 4;
+    const wide = shown.length ? (this.flag ||= this.edges[shown[0]].time.offsetWidth) : this.flag || 66, rim = this.w - wide - 4;
     let a = clamp(at.start - wide + 1, 4, rim), b = clamp(at.end - 1, 4, rim);
     if (shown.length === 2 && b < a + wide + 4) { b = Math.min(rim, a + wide + 4); a = Math.min(a, b - wide - 4); }
     this.edges.start.time.style.transform = `translate3d(${a - at.start}px,0,0)`;
     this.edges.end.time.style.transform = `translate3d(${b - at.end}px,0,0)`;
+    this.bin.style.transform = `translate3d(${b + wide / 2}px,0,0)`;
+    this.times = shown.map(which => (which === 'start' ? { a, b: a + wide } : { a: b, b: b + wide }));
   }
   private flag = 0;
 
-  // --- panning and zooming ---------------------------------------------------------------------
+  // --- moving the view, adding pauses ----------------------------------------------------------
 
   /** Where each finger or the mouse is while pressed. */
   private fingers = new Map<number, number>();
-  private grab = { t: 0, x: 0, y: 0, at: 0, moved: false };
+  private grab = { t: 0, x: 0, y: 0, at: 0, moved: false, draws: false };
   private pinch: { t1: number; t2: number } | null = null;
   private trail: { x: number; at: number }[] = [];
   private lastTap = { x: 0, at: -1e9 };
 
   private down(e: PointerEvent) {
-    if (e.button || !ride.value) return;
+    if (e.button || !ride.value || this.bin.contains(e.target as Node)) return;
     interrupt();
     holdView();
+    this.host.classList.add('pressed');
     const x = e.clientX - this.left(), handle = (e.target as Element).closest<HTMLElement>('.edge');
     this.host.setPointerCapture(e.pointerId);
     this.fingers.set(e.pointerId, x);
     // A second finger always means zooming, even if the first one came down on a handle.
-    if (this.fingers.size > 1) { this.drag?.drop(false); this.regrab(e); return; }
-    const near = handle && selected.value ? { id: selected.value, edge: handle.dataset.edge as Edge } : e.pointerType === 'mouse' ? this.edgeNear(x) : null;
+    if (this.fingers.size > 1) { this.letGo(false); this.regrab(e); return; }
+    const near = handle && selected.value ? { id: selected.value, edge: handle.dataset.edge as Edge } : e.pointerType === 'mouse' && !this.onClock(e) && !adding.value ? this.edgeNear(x) : null;
     if (!near) { this.regrab(e); return; }
     e.preventDefault();
-    this.lift(near.id, near.edge, x);
+    if (pauses.value.some(p => p.id === near.id)) this.lift(new EdgeDrag(near.id, near.edge, this.dropped), x);
     this.edges[near.edge].box.focus({ preventScroll: true });
   }
 
   private regrab(e: PointerEvent) {
     const xs = [...this.fingers.values()];
     this.pinch = xs.length === 2 ? { t1: this.timeAt(xs[0]), t2: this.timeAt(xs[1]) } : null;
-    this.grab = { t: this.timeAt(xs[0]), x: xs[0], y: e.clientY, at: e.timeStamp, moved: xs.length > 1 || this.grab.moved && this.fingers.size > 1 };
+    this.grab = { t: this.timeAt(xs[0]), x: xs[0], y: e.clientY, at: e.timeStamp, moved: xs.length > 1 || this.grab.moved && this.fingers.size > 1, draws: xs.length === 1 && this.drawsAt(e, xs[0], e.shiftKey) };
     this.trail = [{ x: xs[0], at: e.timeStamp }];
+  }
+
+  /** Whether the pointer is on the times below the chart. */
+  private onClock(e: PointerEvent) { return e.clientY - this.canvas.getBoundingClientRect().top > this.h - AXIS; }
+
+  /** Seconds per pixel. */
+  private get per() { return (view.to - view.from) / this.w; }
+  private coverAt(t: number, px: number) { return closest(covers, t, px * this.per); }
+
+  /** How close a standstill has to be to be offered as a pause, in pixels. Zero while the pointer is elsewhere or means something else. */
+  private near = 0;
+  /** What is outlined right now. */
+  private offer: Stretch | null = null;
+
+  /** The standstill at second `t`, cut to the room between the pauses around it. */
+  private offerAt(t: number): Stretch | null {
+    const r = ride.peek(), { near, per } = this;
+    if (!r || !near) return null;
+    let from = 0, to = lastClosedEnd(r) - r.t0;
+    for (const p of pauses.peek()) {
+      const a = p.start - r.t0, b = p.end - r.t0;
+      if (t >= a && t < b) return null;
+      if (b <= t) from = Math.max(from, b); else to = Math.min(to, a);
+    }
+    // Long stops are marked on the ground and may be thin. Of the short ones, only those count that can be seen.
+    const long = stops.peek().map(q => ({ a: q.start - r.t0, b: q.end - r.t0 })), all = stillNear(t, near * per).filter(q => q.end - q.start > 5 * per).map(q => ({ a: q.start, b: q.end }));
+    const q = closest(long, t, near * per) ?? closest(all, t, near * per);
+    if (!q) return null;
+    const a = Math.max(from, q.a), b = Math.min(to, q.b);
+    return b - a >= MIN_STOP ? { a, b } : null;
+  }
+
+  /** Whether a drag from here draws a new pause. Otherwise it moves the view, as it always does on the clock and on a pause. */
+  private drawsAt(e: PointerEvent, x: number, shift: boolean) { return (adding.peek() || shift) && !this.onClock(e) && !this.coverAt(this.timeAt(x), MOUSE); }
+
+  /** Where the mouse was seen last, and whether it would draw there. */
+  private mouse: PointerEvent | null = null;
+  private draws = false;
+
+  /** Follows the mouse, and shows with the cursor what a press would do. */
+  private look(e: PointerEvent, shift = e.shiftKey) {
+    const x = e.clientX - this.left(), t = this.timeAt(x), on = e.target as Element, bin = this.bin.contains(on), clock = this.onClock(e);
+    const edge = on.closest('.edge') ? selected.peek() : clock || adding.peek() ? null : this.edgeNear(x)?.id;
+    this.mouse = e;
+    this.draws = !bin && !edge && this.drawsAt(e, x, shift);
+    this.near = bin || clock || edge ? 0 : MOUSE;
+    // The ends of the chosen pause say themselves what time it is there.
+    point(bin || (edge && edge === selected.peek()) ? null : t);
+    this.canvas.style.cursor = edge ? 'ew-resize' : !clock && this.offerAt(t) ? 'pointer' : this.draws ? 'crosshair' : zoomed.peek() ? 'grab' : !clock && this.coverAt(t, MOUSE) ? 'pointer' : 'default';
   }
 
   private move(e: PointerEvent) {
     const x = e.clientX - this.left();
-    if (!this.fingers.has(e.pointerId)) {
-      if (e.pointerType !== 'mouse') return;
-      point(this.timeAt(x));
-      this.canvas.style.cursor = this.edgeNear(x) ? 'ew-resize' : zoomed.peek() ? 'grab' : 'crosshair';
-      return;
-    }
+    if (!this.fingers.has(e.pointerId)) { if (e.pointerType === 'mouse') this.look(e); return; }
     this.fingers.set(e.pointerId, x);
     if (this.drag) { this.pull.x = x; this.follow(); return; }
     if (this.pinch) {
@@ -389,6 +521,13 @@ export class Timeline implements Painter {
       return;
     }
     if (!this.grab.moved && Math.hypot(x - this.grab.x, e.clientY - this.grab.y) < 5) return;
+    if (this.grab.draws && !this.grab.moved) {
+      if (Math.abs(x - this.grab.x) < 5) return;
+      this.canvas.style.cursor = 'ew-resize';
+      this.lift(new Drawing(this.grab.t, 7 * this.per, this.dropped), x, 0);
+      this.follow();
+      return;
+    }
     if (!this.grab.moved) { this.grab.moved = true; this.grab.t = this.timeAt(x); hover.t = null; }
     if (e.pointerType === 'mouse') this.canvas.style.cursor = 'grabbing';
     const span = view.to - view.from, from = this.grab.t - (x / this.w) * span;
@@ -400,7 +539,8 @@ export class Timeline implements Painter {
   private up(e: PointerEvent, cancelled: boolean) {
     if (!this.fingers.delete(e.pointerId)) return;
     const x = e.clientX - this.left();
-    if (this.drag) { this.drag.drop(!cancelled); return; }
+    // Back where it started, a new pause is not wanted after all.
+    if (this.drag) { this.letGo(!cancelled && !(this.drag instanceof Drawing && Math.abs(x - this.xOf(this.drag.start)) < 5)); return; }
     if (this.fingers.size) { this.regrab(e); this.grab.moved = true; return; }
     this.pinch = null;
     if (cancelled) return;
@@ -409,24 +549,28 @@ export class Timeline implements Painter {
       if (this.trail.length > 1 && dt > 8 && e.timeStamp - this.trail[this.trail.length - 1].at < 60) coast((-(x - first.x) / dt / this.w) * (view.to - view.from));
       return;
     }
-    if (e.timeStamp - this.grab.at > 500) return;
+    if (e.pointerType !== 'mouse' && e.timeStamp - this.grab.at > 500) return;
     this.tap(x, e);
   }
 
   private tap(x: number, e: PointerEvent) {
-    const t = this.timeAt(x), pps = this.w / (view.to - view.from), reach = (e.pointerType === 'mouse' ? 4 : 14) / pps;
+    const t = this.timeAt(x), touch = e.pointerType !== 'mouse', px = touch ? FINGER : MOUSE;
     if (e.timeStamp - this.lastTap.at < 320 && Math.abs(x - this.lastTap.x) < 30) {
       this.lastTap.at = -1e9;
       if ((view.to - view.from) * 0.4 < MIN_SPAN) showAll(); else zoom(0.4, x / this.w);
       return;
     }
     this.lastTap = { x, at: e.timeStamp };
+    if (touch) this.near = this.onClock(e) ? 0 : px;
+    // A press adds what is outlined already. A finger, which cannot point without pressing, brings up the outline first.
+    const seen = this.offer, offer = this.offerAt(t), r = ride.value!;
+    if (offer && seen && offer.a === seen.a && offer.b === seen.b) { pickAt(add({ start: r.t0 + offer.a, end: r.t0 + offer.b }).id); return; }
+    // Someone who asked for a pause and then presses instead of dragging gets one to adjust.
+    if (!offer && adding.value && this.grab.draws) { pickAt(addAround(t).id); return; }
     hover.t = t;
-    const near = <T extends { a: number; b: number }>(list: T[]) =>
-      list.filter(c => t > c.a - reach && t < c.b + reach).sort((a, b) => Math.abs((a.a + a.b) / 2 - t) - Math.abs((b.a + b.b) / 2 - t))[0];
-    const cover = near(covers), r = ride.value!, stop = cover ? null : near(stops.value.map(q => ({ a: q.start - r.t0, b: q.end - r.t0, q }))), found = cover ?? stop;
+    const cover = this.coverAt(t, px), stop = cover ? null : closest(stops.value.map(q => ({ a: q.start - r.t0, b: q.end - r.t0, q })), t, px * this.per), found = cover ?? stop;
     if (cover) pickAt(cover.id); else if (stop) pickAt(null, stop.q);
-    if (found && (found.b - found.a) * pps < 90) { hover.t = null; focus(found.a, found.b); }
+    if (found && found.b - found.a < 90 * this.per) { hover.t = null; focus(found.a, found.b); }
     repaint();
   }
 
@@ -441,11 +585,11 @@ export class Timeline implements Painter {
       setView(view.from + by, view.to + by);
       return;
     }
-    const factor = wheelFactor(e, !zoomed.peek());
+    const factor = wheelFactor(e);
     if (factor === null) return;
     e.preventDefault();
     interrupt();
-    wheelZoom(factor, this.anchor(e));
+    if (factor < 1 || zoomed.peek()) wheelZoom(factor, this.anchor(e));
   }
 
   /** The point of the view that stays in place while the wheel zooms: what is under the pointer, in the overview too. */
@@ -480,17 +624,19 @@ export class Timeline implements Painter {
     return best;
   }
 
-  private drag: EdgeDrag | null = null;
+  private drag: EdgeDrag | Drawing | null = null;
   private pull = { x: 0, off: 0 };
+  /** Escape ends a pull while the button is still down. Until it comes up, the mouse only looks. */
+  private dropped = () => { if (this.drag) this.fingers.clear(); this.drag = null; };
+  private letGo(keep: boolean) { const { drag } = this; this.drag = null; drag?.drop(keep); }
 
-  /** Takes hold of an edge. Near the rim the view moves along. */
-  private lift(id: string, edge: Edge, x: number) {
-    if (!pauses.value.some(p => p.id === id)) return;
+  /** Lets an edge or a new pause follow the pointer. Near the rim the view moves along. */
+  private lift(drag: EdgeDrag | Drawing, x: number, off = this.xOf(drag.start) - x) {
     let last = -1;
-    const drag = new EdgeDrag(id, edge, () => { still(); this.drag = null; });
     this.drag = drag;
-    this.pull = { x, off: this.xOf(drag.start) - x };
-    const still = animate(now => {
+    this.pull = { x, off };
+    animate(now => {
+      if (this.drag !== drag) return false;
       const { x } = this.pull, rim = 44, push = x < rim ? (x - rim) / rim : x > this.w - rim ? (x - this.w + rim) / rim : 0;
       if (push && last >= 0 && zoomed.peek()) {
         const by = clamp(push, -1.5, 1.5) * (view.to - view.from) * 0.0008 * Math.min(40, now - last);
@@ -498,11 +644,11 @@ export class Timeline implements Painter {
         this.follow();
       }
       last = now;
-      return this.drag === drag;
+      return true;
     });
   }
 
-  private follow() { this.drag?.move(this.timeAt(this.pull.x + this.pull.off), (7 / this.w) * (view.to - view.from)); }
+  private follow() { this.drag?.move(this.timeAt(this.pull.x + this.pull.off), 7 * this.per); }
 
   private edgeKey(e: KeyboardEvent, edge: Edge) {
     const id = selected.value, p = pauses.value.find(q => q.id === id);

@@ -510,11 +510,12 @@ export class RouteMap implements Painter {
     interrupt();
     this.host.setPointerCapture(e.pointerId);
     this.fingers.set(e.pointerId, p);
-    if (this.fingers.size > 1) { this.drag?.on.drop(false); this.detach(); this.regrab(); this.press.moved = true; return; }
+    if (this.fingers.size > 1) { this.letGo(false); this.detach(); this.regrab(); this.press.moved = true; return; }
     const grip = this.gripAt(p, touch ? 26 : 15);
     if (grip) {
       e.preventDefault();
-      const on = new EdgeDrag(selected.value!, grip.edge, () => { this.drag = null; });
+      // Escape ends a pull while the button is still down. Until it comes up, the mouse only looks.
+      const on = new EdgeDrag(selected.value!, grip.edge, () => { if (this.drag) this.fingers.clear(); this.drag = null; });
       this.drag = { on, t: on.start, off: { x: grip.x - p.x, y: grip.y - p.y } };
       return;
     }
@@ -553,7 +554,7 @@ export class RouteMap implements Painter {
 
   private up(e: PointerEvent, cancelled: boolean) {
     if (!this.fingers.delete(e.pointerId)) return;
-    if (this.drag) { this.drag.on.drop(!cancelled); return; }
+    if (this.drag) { this.letGo(!cancelled); return; }
     if (this.fingers.size) { this.regrab(); return; }
     this.canvas.style.cursor = '';
     if (cancelled) return;
@@ -592,6 +593,8 @@ export class RouteMap implements Painter {
     this.pointer = hover.t !== null;
   }
 
+  private letGo(keep: boolean) { const { drag } = this; this.drag = null; drag?.on.drop(keep); }
+
   private slide(p: Point) {
     const d = this.drag!, r = this.of!, q = { x: p.x + d.off.x, y: p.y + d.off.y };
     d.t = this.momentAlong(q, d.t);
@@ -604,7 +607,7 @@ export class RouteMap implements Painter {
 
   private wheel(e: WheelEvent) {
     if (!this.of) return;
-    const factor = wheelFactor(e, false);
+    const factor = wheelFactor(e);
     if (factor === null) return;
     e.preventDefault();
     interrupt();

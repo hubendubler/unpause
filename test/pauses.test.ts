@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { findMovement, findStops, type Pause } from '../src/core/pauses';
+import { findMovement, findStops, type Pause, standstills } from '../src/core/pauses';
 import { NONE, type Samples } from '../src/core/samples';
 import { random } from '../src/demo/synth';
 
@@ -57,4 +57,14 @@ test('a stop stays in its place, pushing uphill does not', () => {
   const pushing = Array.from({ length: 900 }, (_, i): Second => ({ v: i % 40 < 15 ? 0.7 : 0.2, x: 3000 + i * 0.35, y: 0, alt: 100 + i * 0.08 }));
   expect(findStops(samples([...before, ...pushing]))).toHaveLength(0);
   expect(findStops(samples([...before, ...still(200, at)]))).toHaveLength(0);
+});
+
+test('standstills run from coming to rest to riding off', () => {
+  const at = (...v: number[]) => standstills(v).map(q => [q.start, q.end]);
+  expect(at(6, 3, 0.3, 0, 0, 0, 0.7, 2.4, 6)).toEqual([[2, 7]]);
+  expect(at(6, 0, 0, 6, 0, 0, 0, 6)).toEqual([[4, 7]]); // two seconds are too short
+  expect(at(6, 0, 0, 0.8, 0, 0, 6)).toEqual([[1, 6]]); // a wobble
+  expect(at(6, 0, 0, 0, 0.7, 0.8, 0.7, 0.8, 0.7, 0.8, 6)).toEqual([[1, 4]]); // walking on slowly
+  expect(at(0, 0, 0, 5, 5, 0, 0, 0, 0)).toEqual([[0, 3], [5, 9]]); // at both ends of the ride
+  expect(at()).toEqual([]);
 });
