@@ -454,7 +454,7 @@ export class Timeline implements Painter {
   private regrab(e: PointerEvent) {
     const xs = [...this.fingers.values()];
     this.pinch = xs.length === 2 ? { t1: this.timeAt(xs[0]), t2: this.timeAt(xs[1]) } : null;
-    this.grab = { t: this.timeAt(xs[0]), x: xs[0], y: e.clientY, at: e.timeStamp, moved: xs.length > 1 || this.grab.moved && this.fingers.size > 1, draws: xs.length === 1 && this.drawsAt(e, xs[0], e.shiftKey) };
+    this.grab = { t: this.timeAt(xs[0]), x: xs[0], y: e.clientY, at: e.timeStamp, moved: xs.length > 1 || this.grab.moved && this.fingers.size > 1, draws: xs.length === 1 && this.drawsAt(e, e.shiftKey) };
     this.trail = [{ x: xs[0], at: e.timeStamp }];
   }
 
@@ -488,8 +488,8 @@ export class Timeline implements Painter {
     return b - a >= MIN_STOP ? { a, b } : null;
   }
 
-  /** Whether a drag from here draws a new pause. Otherwise it moves the view, as it always does on the clock and on a pause. */
-  private drawsAt(e: PointerEvent, x: number, shift: boolean) { return (adding.peek() || shift) && !this.onClock(e) && !this.coverAt(this.timeAt(x), MOUSE); }
+  /** Whether a drag from here draws a pause, or extends the one it starts on. Otherwise it moves the view, as it always does on the clock. */
+  private drawsAt(e: PointerEvent, shift: boolean) { return (adding.peek() || shift) && !this.onClock(e); }
 
   /** Where the mouse was seen last, and whether it would draw there. */
   private mouse: PointerEvent | null = null;
@@ -500,7 +500,7 @@ export class Timeline implements Painter {
     const x = e.clientX - this.left(), t = this.timeAt(x), on = e.target as Element, bin = this.bin.contains(on), clock = this.onClock(e);
     const edge = on.closest('.edge') ? selected.peek() : clock || adding.peek() ? null : this.edgeNear(x)?.id;
     this.mouse = e;
-    this.draws = !bin && !edge && this.drawsAt(e, x, shift);
+    this.draws = !bin && !edge && this.drawsAt(e, shift);
     this.near = bin || clock || edge ? 0 : MOUSE;
     // The ends of the chosen pause say themselves what time it is there.
     point(bin || (edge && edge === selected.peek()) ? null : t);
@@ -566,9 +566,10 @@ export class Timeline implements Painter {
     const seen = this.offer, offer = this.offerAt(t), r = ride.value!;
     if (offer && seen && offer.a === seen.a && offer.b === seen.b) { pickAt(add({ start: r.t0 + offer.a, end: r.t0 + offer.b }).id); return; }
     // Someone who asked for a pause and then presses instead of dragging gets one to adjust.
-    if (!offer && adding.value && this.grab.draws) { pickAt(addAround(t).id); return; }
+    const cover = this.coverAt(t, px);
+    if (!offer && !cover && adding.value && this.grab.draws) { pickAt(addAround(t).id); return; }
     hover.t = t;
-    const cover = this.coverAt(t, px), stop = cover ? null : closest(stops.value.map(q => ({ a: q.start - r.t0, b: q.end - r.t0, q })), t, px * this.per), found = cover ?? stop;
+    const stop = cover ? null : closest(stops.value.map(q => ({ a: q.start - r.t0, b: q.end - r.t0, q })), t, px * this.per), found = cover ?? stop;
     if (cover) pickAt(cover.id); else if (stop) pickAt(null, stop.q);
     if (found && found.b - found.a < 90 * this.per) { hover.t = null; focus(found.a, found.b); }
     repaint();
