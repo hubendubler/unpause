@@ -210,8 +210,8 @@ export class FitFile {
   }
 
   /**
-   * Notes where each message starts and which definition it uses. Messages differ in size and there
-   * is no table of contents, so this has to read the header of every message.
+   * Stores the position and the definition of every message. The messages have different sizes and
+   * there is no table of contents, so this has to read the header of each message.
    */
   private indexMessages(end: number): MessageIndex {
     const expectedCount = Math.ceil(this.bytes.length / 32);

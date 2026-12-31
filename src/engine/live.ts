@@ -19,13 +19,13 @@ import { sampleIndexAt } from '../core/samples';
 import type { OpenRide } from './engine';
 import { prefixSums, sumBetween } from './prefix-sums';
 
-/** How much more or less the samples add to a counter than in the recording. */
+/** How much more or less each sample adds to a counter than in the recording. */
 export interface CounterSums {
-  /** Prefix sums for samples that are counted. */
+  /** For samples outside of a pause, as prefix sums. */
   counted: Float64Array;
-  /** Prefix sums for samples that are paused. */
+  /** For samples inside a pause, as prefix sums. */
   paused: Float64Array;
-  /** The value of each sample, not a sum, if it is the first one after a pause. */
+  /** For the first sample after a pause. These are single values and not prefix sums. */
   firstAfterPause: Float64Array;
 }
 
@@ -89,7 +89,7 @@ interface Range {
   isPaused: boolean;
 }
 
-/** How much a counter changes compared with the recording if the ride is paused in these ranges. */
+/** How much a counter differs from the recording if the ride is divided into these ranges. */
 function changeIn(ranges: Range[], sums: CounterSums): number {
   let change = 0;
   for (const { from, to, isPaused } of ranges) {
