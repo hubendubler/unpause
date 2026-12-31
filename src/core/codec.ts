@@ -76,7 +76,7 @@ export class Definition {
     this.size = at;
   }
 
-/** Whether the fields both layouts have are stored in the same way. */
+  /** Whether the fields both layouts have are stored in the same way. */
   agrees(other: Definition): boolean {
     for (const [key, f] of this.fields) {
       const o = other.fields.get(key);
@@ -85,7 +85,7 @@ export class Definition {
     return true;
   }
 
-    field(num: number, dev = -1): Field | undefined {
+  field(num: number, dev = -1): Field | undefined {
     return this.fields.get(dev < 0 ? num : devKey(dev, num));
   }
 }

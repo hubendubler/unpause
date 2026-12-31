@@ -23,6 +23,8 @@ export interface Prefix {
 export interface LiveData {
   distance: Prefix;
   kcal: Prefix;
+  /** Seconds the device counted. */
+  counted: number;
 }
 
 function prefixOf(value: Float64Array | Int32Array, estimate: (i: number) => number, old: Uint8Array): Prefix {
@@ -41,6 +43,7 @@ export function liveData(ride: Ride): LiveData {
   return {
     distance: prefixOf(s.dist, distanceStep(s, ride.estimates), s.active),
     kcal: prefixOf(s.kcal, calorieStep(s, ride.estimates), s.active),
+    counted: s.active.reduce((a, b) => a + b, 0),
   };
 }
 
@@ -59,7 +62,7 @@ function climbChange(s: SlimSamples, on: Uint8Array): number {
 /** Climbing needs a pass over all altitudes. With `ascent` given, that value is taken instead. */
 export function liveTotals(ride: SlimRide, data: LiveData, stored: Totals, pauses: Pause[], ascent?: number): Totals {
   const s = ride.samples, old = s.active, n = s.n;
-  let seconds = 0, before = 0, cm = 0, kcal = 0;
+  let seconds = 0, cm = 0, kcal = 0;
   const running = (a: number, b: number) => {
     if (b <= a) return;
     seconds += b - a;
@@ -80,12 +83,11 @@ export function liveTotals(ride: SlimRide, data: LiveData, stored: Totals, pause
     at = b;
   }
   running(at, n);
-  for (let i = 0; i < n; i++) before += old[i];
 
   const last = s.time[n - 1] + 1, endOf = (list: Pause[]) => list.find(p => p.open)?.start ?? last;
   return {
     distance: roundEven(stored.distance * 100 + cm) / 100,
-    timer: stored.timer + seconds - before,
+    timer: stored.timer + seconds - data.counted,
     elapsed: stored.elapsed + (ride.recorded.some(p => p.open) ? endOf(pauses) - endOf(ride.recorded) : 0),
     kcal: roundEven(stored.kcal + kcal),
     ascent: ascent !== undefined ? ascent : ride.counters.ascent ? roundEven(stored.ascent + climbChange(s, activeUnder(s.time, pauses))) : stored.ascent,
