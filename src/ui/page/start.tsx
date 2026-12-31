@@ -1,13 +1,16 @@
-import { pickFile } from './app';
+/** The page that is shown before a ride is open. */
+
+import { openSample } from '../opening';
+import { opening } from '../store';
 import { Icon } from './controls';
-import { openSample } from './opening';
+import { chooseFile } from './files';
 import { ProblemNote } from './problem';
-import { opening } from './store';
 
 export function Start() {
   const name = opening.value;
+  const isFile = name !== null && name !== 'sample';
   return (
-    <main class={`welcome${name ? ' busy' : ''}`}>
+    <main class={name ? 'welcome busy' : 'welcome'}>
       <div class="pitch">
         <h1>Forgot to press resume?</h1>
         <p>
@@ -15,7 +18,7 @@ export function Start() {
           kilometres back.
         </p>
         <div class="choices">
-          <button type="button" class="go" onClick={pickFile}>
+          <button type="button" class="go" onClick={chooseFile}>
             <Icon name="open" />
             Open a ride
           </button>
@@ -36,9 +39,7 @@ export function Start() {
       <div class="below">
         <ProblemNote />
         <p class="promise" role="status">
-          {name && name !== 'sample'
-            ? `Reading ${name}`
-            : 'Your file stays on this device. Nothing is uploaded.'}
+          {isFile ? `Reading ${name}` : 'Your file stays on this device. Nothing is uploaded.'}
         </p>
         <details>
           <summary>Where do I find the file?</summary>

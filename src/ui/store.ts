@@ -1,4 +1,6 @@
-/** The state of the page: the open ride, its pauses, and everything that is calculated from them. */
+/**
+ * The state of the page: the open ride, its pauses, and everything that is calculated from them.
+ */
 
 import { batch, computed, signal } from '@preact/signals';
 import type { FitProblem } from '../core/fit-file';
@@ -14,23 +16,35 @@ import type { Totals } from '../core/ride';
 import type { OpenRide } from '../engine/engine';
 import { liveTotals, restoredDistance } from '../engine/live';
 
-/** A pause on screen. */
-export interface Piece extends Pause {
+/** A part of the ride, in seconds since its start. */
+export interface Range {
+  from: number;
+  to: number;
+}
+
+/**
+ * A pause that the rider can edit. Its times are in FIT seconds, like those of all pauses in the
+ * core.
+ */
+export interface EditablePause extends Pause {
   id: string;
   /** Index of the recorded pause that it comes from, or -1 if the rider has added it. */
-  src: number;
+  source: number;
 }
 
 export type Problem = FitProblem | 'other-device' | 'unknown';
 
 export const ride = signal<OpenRide | null>(null);
-/** The pauses as the rider wants them. The lists in this signal are never changed, only replaced. */
-export const pauses = signal<Piece[]>([]);
+/**
+ * The pauses as the rider wants them. The lists in this signal are never changed, only replaced.
+ */
+export const pauses = signal<EditablePause[]>([]);
 /** The id of the selected pause. */
 export const selected = signal<string | null>(null);
 /**
- * Set if something was selected on the timeline or the map. It then gets a card of its own, because its row in the lists
- * may be out of sight. `stop` is set if it is a long stop that was not paused at that time.
+ * Set if something was selected on the timeline or the map. It then gets a card of its own, because
+ * its row in the lists may be out of sight. `stop` is set if it is a long stop that was not paused
+ * at that time.
  */
 export const picked = signal<{ stop: Stop | null } | null>(null);
 /** While this is true, dragging over the timeline adds a pause instead of moving the view. */
@@ -50,9 +64,12 @@ export function pickAt(id: string | null, stop: Stop | null = null) {
   });
 }
 
-// --- totals ----------------------------------------------------------------------------------------------------------
+// --- totals --------------------------------------------------------------------------------------
 
-/** Rides with more seconds than this only update their climbing after a pause was dragged, because it takes too long. */
+/**
+ * Rides with more seconds than this only update their climbing after a pause was dragged, because
+ * it takes too long.
+ */
 const LONG_RIDE = 100_000;
 let lastAscent: { ride: OpenRide; ascent: number } | null = null;
 
@@ -78,24 +95,27 @@ export const changed = computed(
   () => ride.value !== null && !haveSameTimes(pauses.value, ride.value.ride.recorded),
 );
 
-// --- pauses with riding in them --------------------------------------------------------------------------------------
+// --- pauses with riding in them ------------------------------------------------------------------
 
-/** The pauses that a recorded pause is replaced by. The first one keeps its id, so that it stays the same pause on screen. */
-export function toPieces(list: Pause[], src: number): Piece[] {
-  return list.map((pause, i) => ({ ...pause, src, id: i ? `${src}.${i}` : `${src}` }));
+/**
+ * The pauses that a recorded pause is replaced by. The first one keeps its id, so that it stays the
+ * same pause on screen.
+ */
+export function toEditable(list: Pause[], source: number): EditablePause[] {
+  return list.map((pause, i) => ({ ...pause, source, id: i ? `${source}.${i}` : `${source}` }));
 }
-export const recordedPieces = (openRide: OpenRide) =>
-  openRide.ride.recorded.flatMap((pause, i) => toPieces([pause], i));
-export const suggestedPieces = (openRide: OpenRide) =>
-  openRide.ride.suggested.flatMap((list, i) => toPieces(list, i));
+export const pausesAsRecorded = (openRide: OpenRide) =>
+  openRide.ride.recorded.flatMap((pause, i) => toEditable([pause], i));
+export const pausesAsSuggested = (openRide: OpenRide) =>
+  openRide.ride.suggested.flatMap((list, i) => toEditable(list, i));
 
 /** A recorded pause with movement in it. */
 export interface Group {
-  src: number;
+  source: number;
   recorded: Pause;
   suggested: Pause[];
-  /** What the rider has made of it. */
-  pieces: Piece[];
+  /** The pauses that it consists of after the edits of the rider. */
+  current: EditablePause[];
   movements: Movement[];
   /** Whether at least a part of the movement is certainly riding. */
   sure: boolean;
@@ -108,27 +128,27 @@ export const forgotten = computed<Group[]>(() => {
   const openRide = ride.value;
   if (!openRide) return [];
   const withMovement = new Set(openRide.ride.found.map(({ pause }) => pause));
-  return [...withMovement].map(src => createGroup(openRide, src, pauses.value));
+  return [...withMovement].map(source => createGroup(openRide, source));
 });
 
-function createGroup(openRide: OpenRide, src: number, current: Piece[]): Group {
-  const recorded = openRide.ride.recorded[src];
-  const suggested = openRide.ride.suggested[src];
+function createGroup(openRide: OpenRide, source: number): Group {
+  const recorded = openRide.ride.recorded[source];
+  const suggested = openRide.ride.suggested[source];
   const movements = openRide.ride.found
-    .filter(({ pause }) => pause === src)
+    .filter(({ pause }) => pause === source)
     .map(({ movement }) => movement);
-  const pieces = current.filter(piece => piece.src === src);
+  const current = pauses.value.filter(pause => pause.source === source);
   const sure = movements.some(movement => !movement.doubt);
 
   let state: Group['state'] = 'custom';
-  if (haveSameTimes(pieces, [recorded])) state = 'recorded';
-  else if (sure && haveSameTimes(pieces, suggested)) state = 'suggested';
-  else if (!sure && haveSameTimes(pieces, shortenPause(recorded, movements))) state = 'counted';
+  if (haveSameTimes(current, [recorded])) state = 'recorded';
+  else if (sure && haveSameTimes(current, suggested)) state = 'suggested';
+  else if (!sure && haveSameTimes(current, shortenPause(recorded, movements))) state = 'counted';
   return {
-    src,
+    source,
     recorded,
     suggested,
-    pieces,
+    current,
     movements,
     sure,
     metres: restoredMetres(openRide, recorded, suggested),
@@ -148,15 +168,19 @@ function restoredMetres(openRide: OpenRide, recorded: Pause, replacement: Pause[
   return metres;
 }
 
-// --- stops -----------------------------------------------------------------------------------------------------------
+// --- stops ---------------------------------------------------------------------------------------
 
-/** Long stops, or parts of them, during which the timer was running. They stay the same while the ride is edited. */
+/**
+ * Long stops, or parts of them, during which the timer was running. They stay the same while the
+ * ride is edited.
+ */
 export const stops = computed<Stop[]>(() => {
   const openRide = ride.value;
   if (!openRide) return [];
   let unpaused: Stop[] = openRide.ride.stops;
-  for (const pause of openRide.ride.suggested.flat())
+  for (const pause of openRide.ride.suggested.flat()) {
     unpaused = unpaused.flatMap(stop => cutOut(stop, pause));
+  }
 
   const lastSecond = openRide.t0 + openRide.length - 1;
   return unpaused
@@ -174,31 +198,32 @@ function cutOut(stop: Stop, pause: Pause): Stop[] {
 }
 
 /** The pause that covers a stop, give or take a minute. */
-export function pauseOver(stop: Stop, list = pauses.value): Piece | undefined {
+export function pauseOver(stop: Stop, list = pauses.value): EditablePause | undefined {
   return list.find(pause => pause.start <= stop.start + 60 && pause.end >= stop.end - 60);
 }
 
-/** All standstills of the ride, however short, in seconds since its start. */
-const allStandstills = computed<Stop[]>(() =>
-  ride.value ? standstills(ride.value.speed.levels[0]) : [],
-);
+/** Every standstill of the ride, even the short ones, in order. */
+const allStandstills = computed<Range[]>(() => {
+  const speeds = ride.value?.speed.levels[0];
+  return speeds ? standstills(speeds).map(({ start, end }) => ({ from: start, to: end })) : [];
+});
 
 /** The standstills that are at most `reach` seconds away from a second of the ride. */
-export function stillNear(second: number, reach: number): Stop[] {
+export function standstillsNear(second: number, reach: number): Range[] {
   const all = allStandstills.value;
   let low = 0;
   let high = all.length;
   while (low < high) {
     const middle = (low + high) >>> 1;
-    if (all[middle].end < second - reach) low = middle + 1;
+    if (all[middle].to < second - reach) low = middle + 1;
     else high = middle;
   }
   let end = low;
-  while (end < all.length && all[end].start <= second + reach) end++;
+  while (end < all.length && all[end].from <= second + reach) end++;
   return all.slice(low, end);
 }
 
-// --- what the page shows first ---------------------------------------------------------------------------------------
+// --- what the page shows first -------------------------------------------------------------------
 
 /** The most important finding: riding during pauses, long stops without a pause, or neither. */
 export const lead = computed<'ridden' | 'stops' | 'none'>(() => {
@@ -221,18 +246,16 @@ export const minorGroups = computed(() =>
 
 /** The pauses that are in none of the other lists. */
 export const others = computed(() => {
-  const inGroups = new Set(forgotten.value.map(({ src }) => src));
+  const inGroups = new Set(forgotten.value.map(({ source }) => source));
   const overStops = new Set(stops.value.map(stop => pauseOver(stop)));
-  return pauses.value.filter(pause => !inGroups.has(pause.src) && !overStops.has(pause));
+  return pauses.value.filter(pause => !inGroups.has(pause.source) && !overStops.has(pause));
 });
 
 /** A pause, or a stop without one, as it is marked on the map. */
-export interface Mark {
+export interface Mark extends Range {
+  /** The id of the pause, or null for a stop. */
   id: string | null;
   stop: Stop | null;
-  /** From and to, in seconds since the start of the ride. */
-  a: number;
-  b: number;
   kind: 'found' | 'pause' | 'stop';
   /** Where marks overlap, the one with the lowest rank is drawn. */
   rank: number;
@@ -247,8 +270,8 @@ export const marks = computed<Mark[]>(() => {
     return {
       id: pause.id,
       stop: null,
-      a: pause.start - t0,
-      b: pause.end - t0,
+      from: pause.start - t0,
+      to: pause.end - t0,
       kind: rank <= 2 ? 'found' : 'pause',
       rank,
     };
@@ -258,18 +281,18 @@ export const marks = computed<Mark[]>(() => {
     .map((stop): Mark => ({
       id: null,
       stop,
-      a: stop.start - t0,
-      b: stop.end - t0,
+      from: stop.start - t0,
+      to: stop.end - t0,
       kind: 'stop',
       rank: 3,
     }));
   return [...pauseMarks, ...stopMarks];
 });
 
-function rankOf(pause: Piece): number {
-  const isFirstOf = ({ src }: Group) => String(src) === pause.id;
+function rankOf(pause: EditablePause): number {
+  const isFirstOf = ({ source }: Group) => String(source) === pause.id;
   if (mainGroups.value.some(isFirstOf)) return 1;
   if (minorGroups.value.some(isFirstOf)) return 2;
-  const isAddedByRider = pause.src < 0;
+  const isAddedByRider = pause.source < 0;
   return isAddedByRider ? 3 : 4;
 }

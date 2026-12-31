@@ -1,46 +1,4 @@
-/** The animation loop of the page. It only runs while something moves or has to be repainted. */
-
-export interface Painter {
-  paint(now: number): void;
-}
-
-/** Is called with every frame until it returns false. */
-type Animation = (now: number) => boolean;
-
-const animations = new Set<Animation>();
-const outdated = new Set<Painter>();
-let requestedFrame = 0;
-
-/** Repaints with the next frame. However often this is called before that, each painter paints only once. */
-export function invalidate(painter: Painter) {
-  outdated.add(painter);
-  requestFrame();
-}
-
-/** Starts an animation. The returned function stops it. */
-export function animate(animation: Animation): () => void {
-  animations.add(animation);
-  requestFrame();
-  return () => animations.delete(animation);
-}
-
-function requestFrame() {
-  if (!requestedFrame) requestedFrame = requestAnimationFrame(renderFrame);
-}
-
-function renderFrame(now: number) {
-  requestedFrame = 0;
-  for (const animation of [...animations]) {
-    const continues = animation(now);
-    if (!continues) animations.delete(animation);
-  }
-
-  const painters = [...outdated];
-  outdated.clear();
-  for (const painter of painters) painter.paint(now);
-
-  if (animations.size || outdated.size) requestFrame();
-}
+/** Calculations for animations. */
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 export const prefersReducedMotion = () => reducedMotion.matches;
@@ -57,13 +15,17 @@ export function clamp(x: number, low: number, high: number): number {
 export interface Flight {
   /** How long the way feels. Zooming counts as well as moving. */
   length: number;
-  /** For a moment between 0 and 1: the place on the way, also between 0 and 1, and the width of the view. */
+  /**
+   * For a moment between 0 and 1: the place on the way, also between 0 and 1, and the width of the
+   * view.
+   */
   at(moment: number): [place: number, width: number];
 }
 
 /**
- * The smoothest way from one place and zoom to another. Long trips zoom out, travel, and zoom in again.
- * From "Smooth and efficient zooming and panning" by van Wijk and Nuij (2003). The short names are those of the paper.
+ * The smoothest way from one place and zoom to another. Long trips zoom out, travel, and zoom in
+ * again. From "Smooth and efficient zooming and panning" by van Wijk and Nuij (2003). The short
+ * names are those of the paper.
  */
 export function flight(w0: number, w1: number, distance: number): Flight {
   const rho = 1.42;

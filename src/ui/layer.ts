@@ -14,7 +14,10 @@ export class CachedLayer {
     this.paintedVersion = null;
   }
 
-  /** Copies the layer to another canvas. Calls `paint` first if `version` is not the one that was painted last. */
+  /**
+   * Copies the layer to another canvas. Calls `paint` first if `version` is not the one that was
+   * painted last.
+   */
   drawOn(target: CanvasRenderingContext2D, version: unknown, paint: () => void) {
     if (version !== this.paintedVersion) {
       this.paintedVersion = version;

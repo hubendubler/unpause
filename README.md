@@ -25,7 +25,12 @@ npm test
 npm run build    # writes a single self-contained file, dist/index.html
 ```
 
-`src/core` reads and rewrites FIT files and has no dependencies. `src/engine` runs it in a web worker, `src/ui` is the page. Every push to `main` is tested and deployed to GitHub Pages.
+- `src/core` reads and writes `.fit` files and finds forgotten pauses. It has no dependencies.
+- `src/engine` runs the core in a web worker and prepares the data for the page.
+- `src/ui` is the page: `page` contains the components, `timeline` and `map` the drawings.
+- `src/demo` creates made-up rides for the start page and the tests.
+
+The code is formatted with [Prettier](https://prettier.io). Every push to `main` is tested and deployed to GitHub Pages.
 
 Never commit a real ride, because it shows where you live. Git ignores `.fit` files, and the tests generate their own.
 

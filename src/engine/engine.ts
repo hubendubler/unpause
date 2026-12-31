@@ -1,4 +1,7 @@
-/** Opens and repairs rides. Runs in a web worker, or on the page itself where workers are not allowed. */
+/**
+ * Opens and repairs rides. Runs in a web worker, or on the page itself where workers are not
+ * allowed.
+ */
 
 import { FitFile, MessageType } from '../core/fit-file';
 import type { Pause } from '../core/pauses';
@@ -26,8 +29,8 @@ export interface OpenRide {
   route: RouteData;
   /** Time of the first sample in FIT seconds. */
   t0: number;
-  /** The same in local time, as Unix seconds. */
-  clock0: number;
+  /** Local time of the first sample, in seconds since 1970. */
+  localStart: number;
   /** Seconds from the first to the last sample, including pauses. */
   length: number;
   /** The ride cannot end before this time, because its last lap begins here. In FIT seconds. */
@@ -74,7 +77,7 @@ export class Engine {
       speed: createSpeedCurve(samples, length),
       route: createRoute(samples, length),
       t0,
-      clock0: toUnixTime(t0) + ride.utcOffset,
+      localStart: toUnixTime(t0) + ride.utcOffset,
       length,
       minEnd: Math.max(t0, ...lapStarts) + 1,
     };
@@ -92,7 +95,10 @@ export class Engine {
   }
 }
 
-/** The worker cannot use arrays any more after it has transferred them to the page, so the page gets copies. */
+/**
+ * The worker cannot use arrays any more after it has transferred them to the page, so the page gets
+ * copies.
+ */
 function copyForPage({ count, time, active, altitude, ascent }: Samples): PageSamples {
   return {
     count,

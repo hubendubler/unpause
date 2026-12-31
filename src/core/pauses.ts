@@ -2,7 +2,10 @@
 
 import { MISSING, sampleIndexAt, type Samples } from './samples';
 
-/** The timer stands still from `start` up to, but not including, `end`. Both are seconds since the FIT epoch. */
+/**
+ * The timer stands still from `start` up to, but not including, `end`. Both are seconds since the
+ * FIT epoch.
+ */
 export interface Pause {
   start: number;
   end: number;
@@ -32,9 +35,13 @@ export interface Stop {
   end: number;
 }
 
-// These thresholds were checked with real rides from a Wahoo, from short trips in town to several days in the mountains.
+// These thresholds were checked with real rides from a Wahoo, from short trips in town to several
+// days in the mountains.
 
-/** Movement starts at the higher speed and ends at the lower one, so that small changes do not split it. In mm/s. */
+/**
+ * Movement starts at the higher speed and ends at the lower one, so that small changes do not split
+ * it. In mm/s.
+ */
 const START_SPEED = 1000;
 const STOP_SPEED = 500;
 /** Shorter stops count as part of the ride. In seconds. */
@@ -45,7 +52,10 @@ export const LONG_STOP = 300;
 /** Shorter movement is just the bike being moved around. */
 const MIN_RIDE_SECONDS = 20;
 const MIN_RIDE_METRES = 50;
-/** Movement without pedalling has to be longer than this, unless it lasts until the timer was started. */
+/**
+ * Movement without pedalling has to be longer than this, unless it lasts until the timer was
+ * started.
+ */
 const MIN_COASTING_METRES = 250;
 /** Movements with a shorter break in between belong to one ride. In seconds. */
 const SAME_RIDE_GAP = 30;
@@ -86,7 +96,10 @@ export function hasPedalData(samples: Samples): boolean {
   return pedalling > PEDALLING_SHARE * active;
 }
 
-/** Finds riding inside a pause. `wheelFactor` turns speed × time into the distance that the device would have counted. */
+/**
+ * Finds riding inside a pause. `wheelFactor` turns speed × time into the distance that the device
+ * would have counted.
+ */
 export function findMovement(
   samples: Samples,
   pause: Pause,
@@ -147,7 +160,9 @@ function groupRuns(samples: Samples, runs: Range[], end: number): Range[][] {
   return groups;
 }
 
-/** Drops runs at the beginning and end that are too short for riding, or only a drifting position. */
+/**
+ * Drops runs at the beginning and end that are too short for riding, or only a drifting position.
+ */
 function trimToSolidRuns(samples: Samples, runs: Range[], end: number): Range[] {
   const isSolid = ({ from, to }: Range) =>
     timeAt(samples, to, end) - samples.time[from] >= MIN_RIDE_SECONDS &&
@@ -181,7 +196,10 @@ function describeMovement(
   return { start, end: stop, metres, stops, doubt };
 }
 
-/** Turning pedals mean riding at any speed. Without them, it takes speed, and a slope if the bike records pedalling. */
+/**
+ * Turning pedals mean riding at any speed. Without them, it takes speed, and a slope if the bike
+ * records pedalling.
+ */
 function findDoubt(
   samples: Samples,
   from: number,
@@ -196,7 +214,10 @@ function findDoubt(
   return hasPedals && !isDownhill ? 'no-pedalling' : null;
 }
 
-/** Time of sample `i`. If that is the end of the pause, it is the second after the last sample before it. */
+/**
+ * Time of sample `i`. If that is the end of the pause, it is the second after the last sample
+ * before it.
+ */
 function timeAt(samples: Samples, i: number, end: number): number {
   return i < end ? samples.time[i] : samples.time[end - 1] + 1;
 }
@@ -222,7 +243,10 @@ function isDrift(samples: Samples, from: number, to: number): boolean {
   return area < DRIFT_AREA_METRES && area < DRIFT_SHARE * metresBySpeed(samples, from, to);
 }
 
-/** The diagonal of the area that the positions cover, in metres. Null if too few samples have a position. */
+/**
+ * The diagonal of the area that the positions cover, in metres. Null if too few samples have a
+ * position.
+ */
 function areaDiagonal(samples: Samples, from: number, to: number): number | null {
   const { latitude, longitude } = samples;
   let south = Infinity;
@@ -277,27 +301,32 @@ function findStandstills(samples: Samples): Range[] {
     }
     const from = i;
     while (i < samples.count && !isMoving(samples, i)) i++;
-    if (samples.time[i - 1] - samples.time[from] >= STANDSTILL_SECONDS)
-      standstills.push({ from, to: i });
+    const seconds = samples.time[i - 1] - samples.time[from];
+    if (seconds >= STANDSTILL_SECONDS) standstills.push({ from, to: i });
   }
   return standstills;
 }
 
-/** Whether a standstill continues a stop: at the same place and soon after, or with little movement in between. */
+/**
+ * Whether a standstill continues a stop: at the same place and soon after, or with little movement
+ * in between.
+ */
 function belongsTo(samples: Samples, stop: Range, standstill: Range): boolean {
-  if (
-    !isSamePlace(samples, stop.from, standstill.from) ||
-    !isSamePlace(samples, stop.from, standstill.to - 1)
-  )
-    return false;
+  const isAtSamePlace =
+    isSamePlace(samples, stop.from, standstill.from) &&
+    isSamePlace(samples, stop.from, standstill.to - 1);
+  if (!isAtSamePlace) return false;
+
   const gap = samples.time[standstill.from] - samples.time[stop.to - 1];
-  return (
-    gap < 3 * STANDSTILL_SECONDS ||
-    (areaDiagonal(samples, stop.to, standstill.from) ?? Infinity) < DRIFT_AREA_METRES
-  );
+  if (gap < 3 * STANDSTILL_SECONDS) return true;
+  const areaInBetween = areaDiagonal(samples, stop.to, standstill.from);
+  return areaInBetween !== null && areaInBetween < DRIFT_AREA_METRES;
 }
 
-/** Compares position and altitude. The altitude may drift by a few metres per hour, because it comes from the air pressure. */
+/**
+ * Compares position and altitude. The altitude may drift by a few metres per hour, because it comes
+ * from the air pressure.
+ */
 function isSamePlace(samples: Samples, i: number, j: number): boolean {
   const { altitude, time } = samples;
   if (altitude[i] !== MISSING && altitude[j] !== MISSING) {
@@ -333,7 +362,8 @@ export function standstills(speeds: ArrayLike<number>): Stop[] {
       if (start < 0) start = i;
       lastSlow = i;
     } else if (start >= 0) {
-      // A short slow movement does not end a standstill. A longer one does, and the standstill ended where it began.
+      // A short slow movement does not end a standstill. A longer one does, and the standstill
+      // ended where it began.
       const isWalkingOn = i - lastSlow > MIN_STOP;
       if (isWalkingOn) close(lastSlow + 1);
       else if (speed >= START_SPEED) close(i);
@@ -351,8 +381,9 @@ export function shortenPause(pause: Pause, rides: Movement[]): Pause[] {
   let start = pause.start;
   let manual = pause.manual;
   for (const ride of rides) {
-    if (ride.start - start >= MIN_STOP)
+    if (ride.start - start >= MIN_STOP) {
       pauses.push({ start, end: ride.start, open: false, manual, endManual: false });
+    }
     for (const [stopStart, stopEnd] of ride.stops) {
       pauses.push({ start: stopStart, end: stopEnd, open: false, manual: false, endManual: false });
     }

@@ -1,6 +1,6 @@
 /**
- * Prefix sums: entry i is the sum of the first i values.
- * With them, the sum of any range is the difference of two entries, no matter how long the range is.
+ * Prefix sums: entry i is the sum of the first i values. With them, the sum of any range is the
+ * difference of two entries, no matter how long the range is.
  */
 
 export function prefixSums(count: number, valueAt: (i: number) => number): Float64Array {

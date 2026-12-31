@@ -3,7 +3,10 @@
 import { MISSING, type Samples } from '../core/samples';
 
 export interface SpeedCurve {
-  /** Speeds in m/s. Level 0 has one value per second, and each further level has half as many values. */
+  /**
+   * Speeds in m/s. Level 0 has one value per second, and each further level has half as many
+   * values.
+   */
   levels: Float32Array[];
   /** The upper end of the scale in m/s. Single higher values are cut off. */
   top: number;

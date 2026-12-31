@@ -1,56 +1,69 @@
-/** Collects the licences of everything that ends up in the page. Their terms ask for that, and nobody has to keep a list by hand. */
+/** Adds the licences of all libraries and fonts to the page, because their terms require it. */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
-const modules = join(import.meta.dirname, 'node_modules'),
-  fonts = join(import.meta.dirname, 'src/fonts');
-const text = (dir: string, name: RegExp) =>
-  readdirSync(dir)
-    .filter(f => name.test(f))
-    .map(f => readFileSync(join(dir, f), 'utf8').trim());
+const MODULES = join(import.meta.dirname, 'node_modules');
+const FONTS = join(import.meta.dirname, 'src/fonts');
+const SEPARATOR = '\n\n==========\n\n';
 
 export function licences(): Plugin {
-  const names = new Set<string>();
-  /** A package with everything it builds on, because libraries come with those already mixed in. */
-  const add = (name: string) => {
-    const dir = join(modules, name);
-    if (names.has(name) || name.startsWith('@types/') || !existsSync(join(dir, 'package.json')))
-      return;
-    names.add(name);
-    for (const d of Object.keys(
-      JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies ?? {},
-    ))
-      add(d);
+  const packages = new Set<string>();
+
+  /**
+   * Also adds the dependencies of a package, because its published code may already contain them.
+   */
+  const addPackage = (name: string) => {
+    const isInstalled = existsSync(join(MODULES, name, 'package.json'));
+    if (packages.has(name) || name.startsWith('@types/') || !isInstalled) return;
+    packages.add(name);
+    for (const dependency in readPackage(name).dependencies) addPackage(dependency);
   };
+
   return {
     name: 'licences',
     apply: 'build',
     moduleParsed({ id }) {
-      const m = /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(id.replaceAll('\\', '/'));
-      if (m) add(m[1]);
+      const path = id.replaceAll('\\', '/');
+      const name = /node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(path)?.[1];
+      if (name) addPackage(name);
     },
     transformIndexHtml: {
       order: 'post',
       handler: html => {
-        const all = [...names].sort().map(name => {
-          const { version, license } = JSON.parse(
-            readFileSync(join(modules, name, 'package.json'), 'utf8'),
-          );
-          return `${name} ${version}, ${license}\n\n${text(join(modules, name), /^(licen[cs]e|copying)/i).join('\n\n') || 'No licence text in the package.'}`;
-        });
-        const note = [
+        const text = [
           'Licences of the software and fonts in this page',
-          ...all,
-          ...text(fonts, /OFL/),
-        ].join('\n\n==========\n\n');
-        return html.replace(
-          '</html>',
-          () =>
-            `<!-- ${note.replaceAll('-->', '- ->').replaceAll('<!--', '<! --').replaceAll('--!>', '- -!>')}\n-->\n</html>`,
-        );
+          ...[...packages].sort().map(describePackage),
+          ...readFiles(FONTS, /OFL/),
+        ].join(SEPARATOR);
+        return html.replace('</html>', () => `${toComment(text)}\n</html>`);
       },
     },
   };
+}
+
+function describePackage(name: string): string {
+  const { version, license } = readPackage(name);
+  const texts = readFiles(join(MODULES, name), /^(licen[cs]e|copying)/i);
+  const text = texts.join('\n\n') || 'No licence text in the package.';
+  return `${name} ${version}, ${license}\n\n${text}`;
+}
+
+function readPackage(name: string) {
+  return JSON.parse(readFileSync(join(MODULES, name, 'package.json'), 'utf8'));
+}
+
+function readFiles(folder: string, name: RegExp): string[] {
+  return readdirSync(folder)
+    .filter(file => name.test(file))
+    .map(file => readFileSync(join(folder, file), 'utf8').trim());
+}
+
+function toComment(text: string): string {
+  const escaped = text
+    .replaceAll('-->', '- ->')
+    .replaceAll('<!--', '<! --')
+    .replaceAll('--!>', '- -!>');
+  return `<!-- ${escaped}\n-->`;
 }

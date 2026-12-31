@@ -1,4 +1,7 @@
-/** Calculates the totals of a ride for any list of pauses, quickly enough to do it while a pause is being dragged. */
+/**
+ * Calculates the totals of a ride for any list of pauses, quickly enough to do it while a pause is
+ * being dragged.
+ */
 
 import {
   counterChange,
@@ -16,13 +19,13 @@ import { sampleIndexAt } from '../core/samples';
 import type { OpenRide } from './engine';
 import { prefixSums, sumBetween } from './prefix-sums';
 
-/** How the samples change a counter, compared with the recording. */
+/** How much more or less the samples add to a counter than in the recording. */
 export interface CounterSums {
-  /** Prefix sums of what the samples add if they are counted. */
+  /** Prefix sums for samples that are counted. */
   counted: Float64Array;
-  /** Prefix sums of what the samples add if they are paused. Zero or negative. */
+  /** Prefix sums for samples that are paused. */
   paused: Float64Array;
-  /** What each sample adds if it is the first one after a pause. Zero or negative, and not summed up. */
+  /** The value of each sample, not a sum, if it is the first one after a pause. */
   firstAfterPause: Float64Array;
 }
 
@@ -122,7 +125,10 @@ function countSeconds(ranges: Range[]): number {
   return seconds;
 }
 
-/** A ride that was ended while it was paused ends where this pause begins. Moving the beginning moves the end. */
+/**
+ * A ride that was ended while it was paused ends where this pause begins. Moving the beginning
+ * moves the end.
+ */
 function endShift({ samples, recorded }: OpenRide['ride'], pauses: Pause[]): number {
   if (!recorded.some(pause => pause.open)) return 0;
   const lastTime = samples.time[samples.count - 1];
@@ -143,7 +149,10 @@ function calculateAscent({ ride, stored }: OpenRide, pauses: Pause[]): number {
   return roundHalfToEven(stored.ascent + change);
 }
 
-/** Metres that are added to the ride if a part of a recorded pause is counted. Both times are in FIT seconds. */
+/**
+ * Metres that are added to the ride if a part of a recorded pause is counted. Both times are in FIT
+ * seconds.
+ */
 export function restoredDistance({ ride, live }: OpenRide, start: number, end: number): number {
   const { time, count } = ride.samples;
   const from = Math.min(sampleIndexAt(time, start) + 1, count);

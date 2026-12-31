@@ -1,8 +1,9 @@
 /**
  * Recalculates the counters in a ride: distance, calories, ascent and descent.
  *
- * The device counts them up from sample to sample while the timer is running and stops during a pause.
- * If another part of the ride is paused, some samples add more to a counter than recorded and others less.
+ * The device counts them up from sample to sample while the timer is running and stops during a
+ * pause. If another part of the ride is paused, some samples add more to a counter than recorded
+ * and others less.
  */
 
 import type { Estimates } from './ride';
@@ -99,7 +100,10 @@ export function estimateCalories(
   };
 }
 
-/** Climbing in metres. It only counts once the altitude has risen by a metre since the last low point. */
+/**
+ * Climbing in metres. It only counts once the altitude has risen by a metre since the last low
+ * point.
+ */
 export function estimateAscent(
   samples: Pick<Samples, 'count' | 'altitude'>,
   active: Uint8Array,
@@ -139,13 +143,8 @@ const RADIANS_PER_SEMICIRCLE = Math.PI / 2 ** 31;
 
 /** Great-circle distance between two samples. */
 function metresBetween({ latitude, longitude }: Samples, i: number, j: number): number {
-  if (
-    latitude[i] === MISSING ||
-    latitude[j] === MISSING ||
-    longitude[i] === MISSING ||
-    longitude[j] === MISSING
-  )
-    return 0;
+  const hasPosition = (k: number) => latitude[k] !== MISSING && longitude[k] !== MISSING;
+  if (!hasPosition(i) || !hasPosition(j)) return 0;
   const fromLatitude = latitude[i] * RADIANS_PER_SEMICIRCLE;
   const toLatitude = latitude[j] * RADIANS_PER_SEMICIRCLE;
   const northward = Math.sin((toLatitude - fromLatitude) / 2);

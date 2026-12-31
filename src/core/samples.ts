@@ -79,7 +79,10 @@ interface ColumnReader {
   read(view: DataView, offset: number): number;
 }
 
-/** Only a Wahoo stores samples in paused records. Other manufacturers may use that message type for something else. */
+/**
+ * Only a Wahoo stores samples in paused records. Other manufacturers may use that message type for
+ * something else.
+ */
 export function readSamples(file: FitFile, climbing: ClimbingFields, isWahoo: boolean): Samples {
   if (isWahoo) checkPausedRecords(file);
   const messages = isWahoo
@@ -106,7 +109,10 @@ export function readSamples(file: FitFile, climbing: ClimbingFields, isWahoo: bo
   return samples;
 }
 
-/** Wahoo does not document its paused records. They are only used if their fields are stored like those of normal records. */
+/**
+ * Wahoo does not document its paused records. They are only used if their fields are stored like
+ * those of normal records.
+ */
 function checkPausedRecords({ definitions }: FitFile) {
   const records = definitions.filter(definition => definition.messageType === MessageType.record);
   const pausedRecords = definitions.filter(
@@ -115,8 +121,9 @@ function checkPausedRecords({ definitions }: FitFile) {
   const isKnown = (definition: Definition) =>
     definition.field(TIMESTAMP)?.size === 4 &&
     records.every(record => definition.isCompatibleWith(record));
-  if (!pausedRecords.every(isKnown))
+  if (!pausedRecords.every(isKnown)) {
     throw new FitError('unsupported', 'unknown layout of paused samples');
+  }
 }
 
 function createSamples(count: number): Samples {
@@ -177,7 +184,9 @@ function createColumnReaders(
   return readers;
 }
 
-/** Looks up the type of a field once and returns a function that reads this field from any message. */
+/**
+ * Looks up the type of a field once and returns a function that reads this field from any message.
+ */
 function createReader(field: Field, littleEndian: boolean): ColumnReader['read'] | null {
   const type = numberType(field.typeCode);
   if (!type || field.typeCode === TypeCode.byte) return null;

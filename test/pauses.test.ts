@@ -1,21 +1,47 @@
-import { expect, test } from 'vitest';
-import { findMovement, findStops, type Pause, standstills } from '../src/core/pauses';
+import { describe, expect, test } from 'vitest';
+import { findMovement, findStops, standstills } from '../src/core/pauses';
 import { MISSING, type Samples } from '../src/core/samples';
 import { createRandom } from '../src/demo/synth';
 
-/** One second of a made-up recording: speed in m/s, position in metres, altitude, whether the pedals turn. */
+/** One second of a made-up recording. */
 interface Second {
-  v: number;
+  /** In m/s. */
+  speed: number;
+  /** Position in metres. */
   x: number;
   y: number;
-  alt: number;
-  pedals?: boolean;
+  altitude: number;
+  isPedalling: boolean;
 }
 
-const SEMI = 2 ** 31 / 180 / 111195; // semicircles per metre
-function samples(seconds: Second[]): Samples {
+const START: Second = { speed: 0, x: 0, y: 0, altitude: 100, isPedalling: false };
+
+function still(seconds: number, place: Partial<Second> = {}): Second[] {
+  return Array.from({ length: seconds }, () => ({ ...START, ...place }));
+}
+
+interface MovingOptions {
+  slope?: number;
+  isPedalling?: boolean;
+  fromX?: number;
+}
+
+/** Moves straight to the east. */
+function moving(
+  seconds: number,
+  speed: number,
+  { slope = 0, isPedalling = false, fromX = 0 }: MovingOptions = {},
+): Second[] {
+  return Array.from({ length: seconds }, (_, second) => {
+    const metres = second * speed;
+    return { speed, x: fromX + metres, y: 0, altitude: 100 + metres * slope, isPedalling };
+  });
+}
+
+function createSamples(seconds: Second[]): Samples {
   const count = seconds.length;
-  const integers = (valueOf: (s: Second) => number) => Int32Array.from(seconds, valueOf);
+  const semicirclesPerMetre = 2 ** 31 / 180 / 111195;
+  const integers = (valueOf: (second: Second) => number) => Int32Array.from(seconds, valueOf);
   const missing = () => new Int32Array(count).fill(MISSING);
   return {
     count,
@@ -23,11 +49,11 @@ function samples(seconds: Second[]): Samples {
     time: Float64Array.from(seconds, (_, i) => 1e9 + i),
     active: new Uint8Array(count),
     distance: new Float64Array(count),
-    speed: integers(s => s.v * 1000),
-    cadence: integers(s => (s.pedals ? 80 : 0)),
-    altitude: integers(s => (s.alt + 500) * 5),
-    latitude: integers(s => s.y * SEMI),
-    longitude: integers(s => s.x * SEMI),
+    speed: integers(({ speed }) => speed * 1000),
+    cadence: integers(({ isPedalling }) => (isPedalling ? 80 : 0)),
+    altitude: integers(({ altitude }) => (altitude + 500) * 5),
+    latitude: integers(({ y }) => y * semicirclesPerMetre),
+    longitude: integers(({ x }) => x * semicirclesPerMetre),
     power: missing(),
     heartRate: missing(),
     grade: missing(),
@@ -37,88 +63,112 @@ function samples(seconds: Second[]): Samples {
     descent: missing(),
   };
 }
-const whole = (s: Samples): Pause => ({
-  start: s.time[0],
-  end: s.time[s.count - 1] + 1,
-  open: false,
-  manual: true,
-  endManual: true,
-});
-const still = (n: number, at: Partial<Second> = {}): Second[] =>
-  Array.from({ length: n }, () => ({ v: 0, x: 0, y: 0, alt: 100, ...at }));
-/** Straight on, at `v` m/s, climbing by `slope`. */
-const moving = (n: number, v: number, slope = 0, pedals = false): Second[] =>
-  Array.from({ length: n }, (_, i) => ({ v, x: i * v, y: 0, alt: 100 + i * v * slope, pedals }));
-const search = (list: Second[], pedalData = true) => {
-  const s = samples(list);
-  return findMovement(s, whole(s), 1, pedalData);
-};
 
-test('a position that wanders about indoors is not riding', () => {
-  const rnd = createRandom(4);
-  let x = 0,
-    y = 0;
-  const drift = Array.from({ length: 600 }, (): Second => {
-    const a = rnd() * 6.28;
-    x = x * 0.93 + 6 * Math.cos(a);
-    y = y * 0.93 + 6 * Math.sin(a);
-    return { v: 3 + rnd() * 2, x, y, alt: 100 };
+describe('movement during a pause', () => {
+  /** Looks for movement in a pause that is as long as the recording. */
+  function search(seconds: Second[], recordsPedalling = true) {
+    const samples = createSamples(seconds);
+    const pause = {
+      start: samples.time[0],
+      end: samples.time[samples.count - 1] + 1,
+      open: false,
+      manual: true,
+      endManual: true,
+    };
+    const wheelFactor = 1;
+    return findMovement(samples, pause, wheelFactor, recordsPedalling);
+  }
+
+  test('an inaccurate position indoors is not riding', () => {
+    const random = createRandom(4);
+    let x = 0;
+    let y = 0;
+    const drifting = Array.from({ length: 600 }, (): Second => {
+      const direction = random() * 6.28;
+      x = x * 0.93 + 6 * Math.cos(direction);
+      y = y * 0.93 + 6 * Math.sin(direction);
+      return { ...START, speed: 3 + random() * 2, x, y };
+    });
+    const pause = [...still(60), ...drifting, ...still(60)];
+    expect(search(pause)).toHaveLength(0);
+    expect(search(pause, false)).toHaveLength(0);
   });
-  expect(search([...still(60), ...drift, ...still(60)])).toHaveLength(0);
-  expect(search([...still(60), ...drift, ...still(60)], false)).toHaveLength(0);
+
+  test('a ferry is found, but with a doubt', () => {
+    const found = search([...still(60), ...moving(520, 5.5), ...still(60)]);
+    expect(found).toHaveLength(1);
+    expect(found[0].doubt).toBe('no-pedalling');
+    expect(found[0].metres).toBeCloseTo(2860, 0);
+  });
+
+  test('a descent without pedalling is riding', () => {
+    const [descent] = search([...still(60), ...moving(200, 9, { slope: -0.05 }), ...still(5)]);
+    expect(descent.doubt).toBeNull();
+  });
+
+  test('a climb at walking pace is riding if the pedals turn', () => {
+    const climb = (isPedalling: boolean) =>
+      search([...still(60), ...moving(400, 1.5, { slope: 0.1, isPedalling }), ...still(5)])[0];
+    expect(climb(true).doubt).toBeNull();
+    expect(climb(false).doubt).toBe('walking');
+  });
+
+  test('moving the bike by a few metres is not riding', () => {
+    expect(search([...still(60), ...moving(30, 3), ...still(60)])).toHaveLength(0);
+  });
 });
 
-test('a ferry is a question, not a suggestion', () => {
-  const [m, ...rest] = search([...still(60), ...moving(520, 5.5), ...still(60)]);
-  expect(rest).toHaveLength(0);
-  expect(m.doubt).toBe('no-pedalling');
-  expect(m.metres).toBeCloseTo(2860, 0);
+describe('long stops', () => {
+  const riding = moving(300, 10, { isPedalling: true });
+  const ridingOn = moving(300, 8, { isPedalling: true, fromX: 3000 });
+  const place = { x: 3000 };
+
+  test('a long standstill is a stop', () => {
+    const found = findStops(createSamples([...riding, ...still(420, place), ...ridingOn]));
+    expect(found).toHaveLength(1);
+    expect(found[0].end - found[0].start).toBe(420);
+  });
+
+  test('a short standstill is not a stop', () => {
+    expect(findStops(createSamples([...riding, ...still(200, place)]))).toHaveLength(0);
+  });
+
+  test('pushing the bike uphill is not a stop', () => {
+    const pushing = Array.from({ length: 900 }, (_, second): Second => {
+      const speed = second % 40 < 15 ? 0.7 : 0.2;
+      return { ...START, speed, x: 3000 + second * 0.35, altitude: 100 + second * 0.08 };
+    });
+    expect(findStops(createSamples([...riding, ...pushing]))).toHaveLength(0);
+  });
 });
 
-test('a descent without pedalling is riding', () => {
-  expect(search([...still(60), ...moving(200, 9, -0.05), ...still(5)])[0].doubt).toBeNull();
-});
+describe('standstills', () => {
+  const timesOf = (...speeds: number[]) =>
+    standstills(speeds).map(({ start, end }) => [start, end]);
 
-test('a climb at walking pace is riding while the pedals turn', () => {
-  expect(search([...still(60), ...moving(400, 1.5, 0.1, true), ...still(5)])[0].doubt).toBeNull();
-  expect(search([...still(60), ...moving(400, 1.5, 0.1), ...still(5)])[0].doubt).toBe('walking');
-});
-
-test('rolling the bike a few metres in the middle of a pause is ignored', () => {
-  expect(search([...still(60), ...moving(30, 3), ...still(60)])).toHaveLength(0);
-});
-
-test('a stop stays in its place, pushing uphill does not', () => {
-  const at = { x: 3000 },
-    before = moving(300, 10, 0, true);
-  const [stop, ...rest] = findStops(
-    samples([
-      ...before,
-      ...still(420, at),
-      ...moving(300, 8, 0, true).map(s => ({ ...s, x: s.x + 3000 })),
-    ]),
-  );
-  expect(rest).toHaveLength(0);
-  expect(stop.end - stop.start).toBe(420);
-  const pushing = Array.from({ length: 900 }, (_, i): Second => ({
-    v: i % 40 < 15 ? 0.7 : 0.2,
-    x: 3000 + i * 0.35,
-    y: 0,
-    alt: 100 + i * 0.08,
-  }));
-  expect(findStops(samples([...before, ...pushing]))).toHaveLength(0);
-  expect(findStops(samples([...before, ...still(200, at)]))).toHaveLength(0);
-});
-
-test('standstills run from coming to rest to riding off', () => {
-  const at = (...v: number[]) => standstills(v).map(q => [q.start, q.end]);
-  expect(at(6, 3, 0.3, 0, 0, 0, 0.7, 2.4, 6)).toEqual([[2, 7]]);
-  expect(at(6, 0, 0, 6, 0, 0, 0, 6)).toEqual([[4, 7]]); // two seconds are too short
-  expect(at(6, 0, 0, 0.8, 0, 0, 6)).toEqual([[1, 6]]); // a wobble
-  expect(at(6, 0, 0, 0, 0.7, 0.8, 0.7, 0.8, 0.7, 0.8, 6)).toEqual([[1, 4]]); // walking on slowly
-  expect(at(0, 0, 0, 5, 5, 0, 0, 0, 0)).toEqual([
-    [0, 3],
-    [5, 9],
-  ]); // at both ends of the ride
-  expect(at()).toEqual([]);
+  test.each([
+    {
+      name: 'end when the rider rides off',
+      speeds: [6, 3, 0.3, 0, 0, 0, 0.7, 2.4, 6],
+      times: [[2, 7]],
+    },
+    { name: 'last at least three seconds', speeds: [6, 0, 0, 6, 0, 0, 0, 6], times: [[4, 7]] },
+    { name: 'may contain a short movement', speeds: [6, 0, 0, 0.8, 0, 0, 6], times: [[1, 6]] },
+    {
+      name: 'end when the rider walks on',
+      speeds: [6, 0, 0, 0, 0.7, 0.8, 0.7, 0.8, 0.7, 0.8, 6],
+      times: [[1, 4]],
+    },
+    {
+      name: 'can be at both ends of a ride',
+      speeds: [0, 0, 0, 5, 5, 0, 0, 0, 0],
+      times: [
+        [0, 3],
+        [5, 9],
+      ],
+    },
+    { name: 'are not found in an empty ride', speeds: [], times: [] },
+  ])('$name', ({ speeds, times }) => {
+    expect(timesOf(...speeds)).toEqual(times);
+  });
 });

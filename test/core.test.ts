@@ -3,14 +3,24 @@ import { crc16 } from '../src/core/crc';
 import { FitError, FitFile, MessageType } from '../src/core/fit-file';
 import type { Pause } from '../src/core/pauses';
 import { repair } from '../src/core/repair';
-import { readRide, storedTotals } from '../src/core/ride';
+import { readRide, storedTotals, type Totals } from '../src/core/ride';
 import { type SynthOptions, synthRide } from '../src/demo/synth';
 
-const open = (bytes: Uint8Array) => {
+function open(bytes: Uint8Array) {
   const file = new FitFile(bytes);
   return { file, ride: readRide(file) };
-};
-const base: SynthOptions = {
+}
+
+function repairWith(bytes: Uint8Array, pauses: Pause[]) {
+  const { file, ride } = open(bytes);
+  return open(repair(file, ride, pauses).bytes);
+}
+
+const sum = (values: Iterable<number>) => [...values].reduce((a, b) => a + b, 0);
+const byStart = (a: Pause, b: Pause) => a.start - b.start;
+
+/** A ride without a forgotten pause. The repaired rides are compared with its totals. */
+const CORRECT: SynthOptions = {
   seconds: 5400,
   start: '2026-06-14T09:12:00',
   utcOffset: 7200,
@@ -20,141 +30,159 @@ const base: SynthOptions = {
     { at: 4300, rest: 22 },
   ],
 };
-const with2nd = (extra: object, o: object = {}): SynthOptions => ({
-  ...base,
-  ...o,
-  stops: base.stops.map((s, i) => (i === 1 ? { ...s, ...extra } : s)),
-});
-const truth = storedTotals(open(synthRide(base)).file);
+/** The same ride, but the timer was started 500 seconds too late after the second stop. */
+const FORGOTTEN: SynthOptions = {
+  ...CORRECT,
+  stops: [
+    { at: 700, rest: 35 },
+    { at: 2400, rest: 900, forgot: 500 },
+    { at: 4300, rest: 22 },
+  ],
+};
+const correctTotals = storedTotals(open(synthRide(CORRECT)).file);
 
 describe('reading and writing', () => {
-  test('a file without edits comes out byte for byte', () => {
-    const bytes = synthRide(base),
-      { file, ride } = open(bytes);
+  test('a file without edits stays the same, byte for byte', () => {
+    const bytes = synthRide(CORRECT);
+    const { file, ride } = open(bytes);
     expect(repair(file, ride, ride.recorded).bytes).toEqual(bytes);
   });
-  test('says what is wrong with a file it cannot use', () => {
-    const problem = (b: Uint8Array) => {
+
+  test('files that are not usable lead to an error with the reason', () => {
+    const findProblem = (bytes: Uint8Array) => {
       try {
-        open(b);
-      } catch (e) {
-        return (e as FitError).problem;
+        open(bytes);
+        return 'none';
+      } catch (error) {
+        return (error as FitError).problem;
       }
-      return 'none';
     };
-    const good = synthRide({ ...base, seconds: 60, stops: [] }),
-      damaged = good.slice();
+    const good = synthRide({ ...CORRECT, seconds: 60, stops: [] });
+    const damaged = good.slice();
     damaged[200] ^= 1;
-    expect(problem(new TextEncoder().encode('<gpx></gpx> not a fit file at all'))).toBe('not-fit');
-    expect(problem(damaged)).toBe('damaged');
-    expect(problem(good.slice(0, -40))).toBe('damaged');
+    const gpx = new TextEncoder().encode('<gpx></gpx> not a fit file at all');
+    expect(findProblem(good)).toBe('none');
+    expect(findProblem(gpx)).toBe('not-fit');
+    expect(findProblem(damaged)).toBe('damaged');
+    expect(findProblem(good.slice(0, -40))).toBe('damaged');
   });
+
   test('paused samples in an unknown layout are not touched', () => {
-    const bytes = synthRide(base).slice(),
-      layout = new FitFile(bytes).definitions.find(
-        d => d.messageType === MessageType.pausedRecord,
-      )!.bytes;
-    const at = bytes.findIndex((_, i) => layout.every((b, k) => bytes[i + k] === b)),
-      power = 6 + 3 * 11;
-    expect(bytes[at + power]).toBe(7);
-    bytes[at + power + 2] = 0x83; // the same size, but another type of number
-    new DataView(bytes.buffer).setUint16(bytes.length - 2, crc16(bytes, 0, bytes.length - 2), true);
+    const bytes = synthRide(CORRECT).slice();
+    const definition = new FitFile(bytes).definitions.find(
+      ({ messageType }) => messageType === MessageType.pausedRecord,
+    )!;
+    const start = bytes.findIndex((_, i) =>
+      definition.bytes.every((byte, k) => bytes[i + k] === byte),
+    );
+    // In a definition, every field has three bytes after the header: number, size and type.
+    const powerField = start + 6 + 3 * 11;
+    expect(bytes[powerField]).toBe(7);
+    const sint16 = 0x83;
+    bytes[powerField + 2] = sint16;
+    const checksumOffset = bytes.length - 2;
+    const checksum = crc16(bytes, 0, checksumOffset);
+    new DataView(bytes.buffer).setUint16(checksumOffset, checksum, true);
     expect(() => open(bytes)).toThrow(expect.objectContaining({ problem: 'unsupported' }));
+  });
+
+  test('the checksum is correct', () => {
+    // This is the usual test value for this kind of checksum.
+    expect(crc16(new TextEncoder().encode('123456789'), 0, 9)).toBe(0xbb3d);
   });
 });
 
 describe('finding forgotten pauses', () => {
-  test('ordinary stops lead to no suggestion', () => {
-    const { ride } = open(synthRide(base));
+  test('ordinary stops do not lead to a suggestion', () => {
+    const { ride } = open(synthRide(CORRECT));
     expect(ride.recorded).toHaveLength(3);
     expect(ride.found).toHaveLength(0);
   });
-  test('finds the second the rider rode off', () => {
-    const { ride } = open(synthRide(with2nd({ forgot: 500 })));
-    const start = ride.recorded[1].start;
+
+  test('the suggested pause ends when the rider rode off', () => {
+    const { ride } = open(synthRide(FORGOTTEN));
+    const { start } = ride.recorded[1];
     expect(ride.found).toHaveLength(1);
-    expect(Math.abs(ride.found[0].movement.start - (start + 900))).toBeLessThanOrEqual(2);
+    const rodeOff = ride.found[0].movement.start;
+    expect(Math.abs(rodeOff - (start + 900))).toBeLessThanOrEqual(2);
     expect(ride.suggested[1][0]).toMatchObject({ start, manual: true, open: false });
   });
 });
 
 describe('repairing', () => {
-  const close = (t: ReturnType<typeof storedTotals>, metres: number, seconds: number) => {
-    expect(Math.abs(t.distance - truth.distance)).toBeLessThan(metres);
-    expect(Math.abs(t.timer - truth.timer)).toBeLessThanOrEqual(seconds);
-    expect(Math.abs(t.calories - truth.calories)).toBeLessThanOrEqual(3);
-    expect(Math.abs(t.ascent - truth.ascent)).toBeLessThanOrEqual(4);
-  };
+  function expectCorrect(totals: Totals, metres: number, seconds: number) {
+    const difference = (key: keyof Totals) => Math.abs(totals[key] - correctTotals[key]);
+    expect(difference('distance')).toBeLessThan(metres);
+    expect(difference('timer')).toBeLessThanOrEqual(seconds);
+    expect(difference('calories')).toBeLessThanOrEqual(3);
+    expect(difference('ascent')).toBeLessThanOrEqual(4);
+  }
+
   test('a pause that was ended too late', () => {
-    const { file, ride } = open(synthRide(with2nd({ forgot: 500 })));
-    expect(truth.distance - storedTotals(file).distance).toBeGreaterThan(2000);
-    const fixed = open(repair(file, ride, ride.suggested.flat()).bytes);
-    close(storedTotals(fixed.file), 15, 3);
-    expect(storedTotals(fixed.file).elapsed).toBe(truth.elapsed);
-    expect(fixed.ride.found).toHaveLength(0);
+    const bytes = synthRide(FORGOTTEN);
+    const { file, ride } = open(bytes);
+    expect(correctTotals.distance - storedTotals(file).distance).toBeGreaterThan(2000);
+
+    const repaired = repairWith(bytes, ride.suggested.flat());
+    const totals = storedTotals(repaired.file);
+    expectCorrect(totals, 15, 3);
+    expect(totals.elapsed).toBe(correctTotals.elapsed);
+    expect(repaired.ride.found).toHaveLength(0);
   });
+
   test('a pause that was never ended', () => {
-    const { file, ride } = open(
-      synthRide({
-        ...with2nd({}, { neverResumes: true }),
-        stops: base.stops.slice(0, 2).concat({ at: 4300, rest: 22 }),
-      }),
-    );
-    // The last stop is the open one here; the ride goes on for 18 minutes after it.
-    const last = ride.recorded[ride.recorded.length - 1];
-    expect(last.open).toBe(true);
-    const fixed = open(repair(file, ride, ride.suggested.flat()).bytes);
-    close(storedTotals(fixed.file), 25, 4);
-    expect(Math.abs(storedTotals(fixed.file).elapsed - truth.elapsed)).toBeLessThanOrEqual(4);
+    // The ride goes on for 18 minutes after the last stop.
+    const bytes = synthRide({ ...CORRECT, neverResumes: true });
+    const { ride } = open(bytes);
+    expect(ride.recorded.at(-1)!.open).toBe(true);
+
+    const totals = storedTotals(repairWith(bytes, ride.suggested.flat()).file);
+    expectCorrect(totals, 25, 4);
+    expect(Math.abs(totals.elapsed - correctTotals.elapsed)).toBeLessThanOrEqual(4);
   });
-  test('the timer, the samples and the events agree', () => {
-    const { file, ride } = open(synthRide(with2nd({ forgot: 500 })));
-    const fixed = open(repair(file, ride, ride.suggested.flat()).bytes),
-      on = fixed.ride.samples.active.reduce((a, b) => a + b, 0);
-    const paused = fixed.ride.recorded.reduce((a, p) => a + p.end - p.start, 0);
-    expect(storedTotals(fixed.file).timer).toBe(on);
-    expect(on + paused).toBe(fixed.ride.samples.count);
-    const { distance } = fixed.ride.samples;
-    for (let i = 1; i < distance.length; i++)
+
+  test('the totals, the samples and the pauses match', () => {
+    const bytes = synthRide(FORGOTTEN);
+    const { file, ride } = repairWith(bytes, open(bytes).ride.suggested.flat());
+    const { samples, recorded } = ride;
+    const activeSeconds = sum(samples.active);
+    const pausedSeconds = sum(recorded.map(({ start, end }) => end - start));
+    expect(storedTotals(file).timer).toBe(activeSeconds);
+    expect(activeSeconds + pausedSeconds).toBe(samples.count);
+    const { distance } = samples;
+    for (let i = 1; i < distance.length; i++) {
       expect(distance[i]).toBeGreaterThanOrEqual(distance[i - 1]);
+    }
   });
-  test('a pause can be added, and taken away again', () => {
-    const { file, ride } = open(synthRide(base)),
-      t0 = ride.samples.time[0];
-    const extra: Pause = {
-      start: t0 + 1500,
-      end: t0 + 1800,
-      open: false,
-      manual: true,
-      endManual: true,
-    };
-    const added = open(
-      repair(
-        file,
-        ride,
-        [...ride.recorded, extra].sort((a, b) => a.start - b.start),
-      ).bytes,
-    );
-    expect(storedTotals(added.file).timer).toBe(truth.timer - 300);
-    const back = open(repair(added.file, added.ride, ride.recorded).bytes);
-    expect(storedTotals(back.file).timer).toBe(truth.timer);
-    expect(Math.abs(storedTotals(back.file).distance - truth.distance)).toBeLessThan(15);
+
+  test('a pause can be added and removed again', () => {
+    const bytes = synthRide(CORRECT);
+    const { ride } = open(bytes);
+    const t0 = ride.samples.time[0];
+    const kind = { open: false, manual: true, endManual: true };
+    const added = { start: t0 + 1500, end: t0 + 1800, ...kind };
+    const withPause = repairWith(bytes, [...ride.recorded, added].sort(byStart));
+    expect(storedTotals(withPause.file).timer).toBe(correctTotals.timer - 300);
+
+    const withoutPause = repairWith(withPause.file.bytes, ride.recorded);
+    expect(storedTotals(withoutPause.file).timer).toBe(correctTotals.timer);
+    expectCorrect(storedTotals(withoutPause.file), 15, 0);
   });
-  test('pressing resume and pause within the same second gives two pauses that touch', () => {
-    const { file, ride } = open(synthRide(base)),
-      t0 = ride.samples.time[0],
-      extra = { open: false, manual: true, endManual: true };
-    const wanted = [
+
+  test('two pauses that touch stay two pauses', () => {
+    const bytes = synthRide(CORRECT);
+    const { ride } = open(bytes);
+    const t0 = ride.samples.time[0];
+    const kind = { open: false, manual: true, endManual: true };
+    const pauses = [
       ...ride.recorded,
-      { ...extra, start: t0 + 1500, end: t0 + 1620 },
-      { ...extra, start: t0 + 1620, end: t0 + 1700 },
-    ].sort((a, b) => a.start - b.start);
-    const twice = open(repair(file, ride, wanted).bytes);
-    expect(twice.ride.recorded.map(p => [p.start, p.end])).toEqual(
-      wanted.map(p => [p.start, p.end]),
-    );
-    expect(repair(twice.file, twice.ride, twice.ride.recorded).bytes).toEqual(twice.file.bytes);
+      { start: t0 + 1500, end: t0 + 1620, ...kind },
+      { start: t0 + 1620, end: t0 + 1700, ...kind },
+    ].sort(byStart);
+    const repaired = repairWith(bytes, pauses);
+    const timesOf = (list: Pause[]) => list.map(({ start, end }) => [start, end]);
+    expect(timesOf(repaired.ride.recorded)).toEqual(timesOf(pauses));
+    const again = repairWith(repaired.file.bytes, repaired.ride.recorded);
+    expect(again.file.bytes).toEqual(repaired.file.bytes);
   });
 });
-
-test('checksum', () => expect(crc16(new TextEncoder().encode('123456789'), 0, 9)).toBe(0xbb3d));

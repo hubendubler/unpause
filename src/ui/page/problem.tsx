@@ -1,6 +1,8 @@
-import { type Problem, problem } from './store';
+/** Explains why a file could not be opened. */
 
-const TEXT: Record<Problem, (name: string, detail?: string) => [title: string, help: string]> = {
+import { type Problem, problem } from '../store';
+
+const TEXTS: Record<Problem, (name: string, detail?: string) => [title: string, help: string]> = {
   'not-fit': name => [
     `${name} is not a FIT file`,
     /\.(zip|gz)$/i.test(name)
@@ -34,9 +36,9 @@ const TEXT: Record<Problem, (name: string, detail?: string) => [title: string, h
 };
 
 export function ProblemNote() {
-  const p = problem.value;
-  if (!p) return null;
-  const [title, help] = TEXT[p.kind](p.name, p.detail);
+  if (!problem.value) return null;
+  const { kind, name, detail } = problem.value;
+  const [title, help] = TEXTS[kind](name, detail);
   return (
     <div class="problem" role="alert">
       <p>

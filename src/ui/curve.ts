@@ -41,8 +41,9 @@ export function createCurve(
 }
 
 /**
- * Finds the level with a point for almost every pixel. In level n, there is one point for 2ⁿ seconds.
- * The curve gradually blends into the next level while zooming out. Otherwise it would jump when the level changes.
+ * Finds the level with a point for almost every pixel. In level n, there is one point for 2ⁿ
+ * seconds. The curve gradually blends into the next level while zooming out. Otherwise it would
+ * jump when the level changes.
  */
 function chooseLevel(
   levelCount: number,
@@ -54,7 +55,10 @@ function chooseLevel(
   return { level, blend: hasNext ? exactLevel - level : 0 };
 }
 
-/** The value of the next level at the position of a point. The two nearest points of that level count three to one. */
+/**
+ * The value of the next level at the position of a point. The two nearest points of that level
+ * count three to one.
+ */
 function interpolate(coarser: Float32Array, point: number): number {
   const nearest = point >> 1;
   const isRightOfNearest = point % 2 === 1;

@@ -1,38 +1,45 @@
 /**
- * Decides whether a turn of the wheel means zooming or scrolling the page.
- *
- * Over the timeline and the map the wheel zooms, and never scrolls the page, not even where zooming ends.
- * But while someone scrolls down the page, these can slide under the pointer. The page then has to keep
- * scrolling until it has come to rest and the pointer moves.
+ * Decides whether the wheel zooms or scrolls the page. Over the timeline and the map it zooms. But
+ * when someone scrolls down the page, these can move under the pointer. Then the page keeps
+ * scrolling until it stands still and the pointer has moved.
  */
 
-let pointerMoved = 0,
-  pageScrolled = -1;
-const quiet = { capture: true, passive: true };
+import { clamp } from './motion';
+
+let lastPointerMove = 0;
+let lastPageScroll = -1;
+const options = { capture: true, passive: true };
+
 addEventListener(
   'pointermove',
-  e => {
-    if (e.movementX || e.movementY) pointerMoved = e.timeStamp;
+  event => {
+    // Browsers also send this event if the page has moved and not the pointer.
+    if (event.movementX || event.movementY) lastPointerMove = event.timeStamp;
   },
-  quiet,
+  options,
 );
 addEventListener(
   'scroll',
-  e => {
-    if (e.target === document) pageScrolled = e.timeStamp;
+  event => {
+    if (event.target === document) lastPageScroll = event.timeStamp;
   },
-  quiet,
+  options,
 );
 
-const STEP = 0.0022,
-  PINCH = 0.011;
+/** Returns the factor to zoom by, or null if the page should scroll. */
+export function wheelFactor(event: WheelEvent): number | null {
+  // Browsers report a pinch on a trackpad as a wheel event with the Ctrl key.
+  const isPinch = event.ctrlKey || event.metaKey;
+  const isPageScrolling =
+    lastPageScroll > lastPointerMove || event.timeStamp - lastPageScroll < 200;
+  if (isPageScrolling && !isPinch) return null;
 
-/** The factor to zoom by, or null while the page is being scrolled. */
-export function wheelFactor(e: WheelEvent): number | null {
-  const dy = e.deltaY * (e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? 400 : 1),
-    pinch = e.ctrlKey || e.metaKey;
-  if (!pinch && (pageScrolled > pointerMoved || e.timeStamp - pageScrolled < 200)) return null;
-  return Math.exp(
-    pinch ? Math.min(60, Math.max(-60, dy)) * PINCH : Math.min(240, Math.max(-240, dy)) * STEP,
-  );
+  const pixels = event.deltaY * pixelsPerUnit(event);
+  return Math.exp(isPinch ? clamp(pixels, -60, 60) * 0.011 : clamp(pixels, -240, 240) * 0.0022);
+}
+
+/** The browser reports how far the wheel was turned in pixels, lines or pages. */
+function pixelsPerUnit({ deltaMode }: WheelEvent): number {
+  if (deltaMode === WheelEvent.DOM_DELTA_LINE) return 24;
+  return deltaMode === WheelEvent.DOM_DELTA_PAGE ? 400 : 1;
 }

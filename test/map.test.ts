@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { synthRide } from '../src/demo/synth';
 import { Engine } from '../src/engine/engine';
-import { BOX } from '../src/engine/route';
+import { BOX_SIZE } from '../src/engine/route';
 
 vi.stubGlobal('matchMedia', () => ({ matches: false }));
 const { flight } = await import('../src/ui/motion');
@@ -16,25 +16,24 @@ test('each level of the route keeps its distance between points, and its boxes c
       { at: 4300, rest: 300, forgot: 400 },
     ],
   });
-  const { x, y, w, h, points, levels } = new Engine().open('ride.fit', bytes).route;
-  expect(levels[0].at.length).toBe(points);
+  const { route } = new Engine().open('ride.fit', bytes);
+  const { x, y, halfWidth, halfHeight, points, levels } = route;
+  expect(levels[0].seconds.length).toBe(points);
 
-  for (const { gap, at, box } of levels) {
-    for (let i = 0; i < at.length; i++) {
-      const point = at[i];
+  for (const { gap, seconds, boxes } of levels) {
+    seconds.forEach((second, i) => {
       if (i) {
-        const previous = at[i - 1];
-        expect(point).toBeGreaterThan(previous);
-        expect(Math.hypot(x[point] - x[previous], y[point] - y[previous])).toBeGreaterThanOrEqual(
-          gap,
-        );
+        const previous = seconds[i - 1];
+        const distance = Math.hypot(x[second] - x[previous], y[second] - y[previous]);
+        expect(second).toBeGreaterThan(previous);
+        expect(distance).toBeGreaterThanOrEqual(gap);
       }
-      const [west, north, east, south] = box.subarray(Math.floor(i / BOX) * 4);
-      expect(x[point] >= west && x[point] <= east && y[point] >= north && y[point] <= south).toBe(
-        true,
-      );
-      expect(Math.abs(x[point]) <= w + 1 && Math.abs(y[point]) <= h + 1).toBe(true);
-    }
+      const [west, north, east, south] = boxes.subarray(Math.floor(i / BOX_SIZE) * 4);
+      expect(x[second] >= west && x[second] <= east).toBe(true);
+      expect(y[second] >= north && y[second] <= south).toBe(true);
+      expect(Math.abs(x[second])).toBeLessThanOrEqual(halfWidth + 1);
+      expect(Math.abs(y[second])).toBeLessThanOrEqual(halfHeight + 1);
+    });
   }
 });
 

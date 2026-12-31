@@ -9,43 +9,55 @@ export interface Insertion {
   message: Message;
 }
 
-/** The changes to make in a copy of a file. Messages are given by their number in the original file. */
+/**
+ * The changes to make in a copy of a file. Messages are given by their number in the original file.
+ */
 export interface Edits {
   removed: Set<number>;
   replaced: Map<number, Message>;
   inserted: Insertion[];
-  /** The definition for a copied message. A different one turns a record into a paused record or the other way round. */
+  /**
+   * The definition for a copied message. A different one turns a record into a paused record or the
+   * other way round.
+   */
   definitionFor(message: number): Definition;
-  /** Called after a message was copied to `offset` in `view`, to change single values in the copy. */
+  /**
+   * Called after a message was copied to `offset` in `view`, to change single values in the copy.
+   */
   adjust(message: number, view: DataView, offset: number): void;
 }
 
-/** Copies the file message by message and applies the edits. Messages without edits are copied byte for byte. */
+/**
+ * Copies the file message by message and applies the edits. Messages without edits are copied byte
+ * for byte.
+ */
 export function writeFit(file: FitFile, edits: Edits): Uint8Array {
   const writer = new MessageWriter(file);
   const insertions = groupByPosition(edits.inserted);
+  const writeInsertions = (before: number) => {
+    for (const { definition, bytes } of insertions.get(before) ?? []) {
+      writer.writeMessage(definition, bytes);
+    }
+  };
 
   for (let i = 0; i < file.messageCount; i++) {
-    insertions.get(i)?.forEach(message => writer.write(message.definition, message.bytes));
-
+    writeInsertions(i);
+    const replacement = edits.replaced.get(i);
     if (file.isDefinition(i)) {
-      writer.announce(file.definitionOf(i));
+      writer.writeDefinition(file.definitionOf(i));
     } else if (edits.removed.has(i)) {
-      writer.skip();
-    } else if (edits.replaced.has(i)) {
-      const message = edits.replaced.get(i)!;
-      writer.write(message.definition, message.bytes);
+      writer.skipMessage();
+    } else if (replacement) {
+      writer.writeMessage(replacement.definition, replacement.bytes);
     } else {
       const start = file.offsetOf(i);
-      const original = file.bytes.subarray(start, start + file.definitionOf(i).messageSize);
-      const offset = writer.write(edits.definitionFor(i), original);
+      const end = start + file.definitionOf(i).messageSize;
+      const original = file.bytes.subarray(start, end);
+      const offset = writer.writeMessage(edits.definitionFor(i), original);
       edits.adjust(i, writer.view, offset);
     }
   }
-
-  insertions
-    .get(file.messageCount)
-    ?.forEach(message => writer.write(message.definition, message.bytes));
+  writeInsertions(file.messageCount);
   return writer.finish();
 }
 
@@ -65,10 +77,10 @@ class MessageWriter {
   /** The definition that each local number currently stands for. */
   private readonly active: Definition[] = [];
   /**
-   * The latest definition of the original file. It is written together with the next message,
-   * because an edit may have given that message another definition.
+   * The last definition of the original file, if it has not been written yet. It is written
+   * together with the next message, because an edit may have given that message another definition.
    */
-  private announced: Definition | null = null;
+  private pending: Definition | null = null;
   private hasSkipped = false;
 
   constructor(private readonly original: FitFile) {
@@ -77,30 +89,32 @@ class MessageWriter {
     this.append(original.bytes.subarray(0, original.headerSize));
   }
 
-  announce(definition: Definition) {
-    this.writeUnused();
-    this.announced = definition;
+  /** Copies a definition of the original file. */
+  writeDefinition(definition: Definition) {
+    this.writeUnusedDefinition();
+    this.pending = definition;
     this.hasSkipped = false;
   }
 
   /** Leaves out a message of the original file. */
-  skip() {
+  skipMessage() {
     this.hasSkipped = true;
   }
 
-  /** Returns the offset at which the message starts. */
-  write(definition: Definition, bytes: Uint8Array): number {
-    if (this.announced) {
-      const isReplaced = this.announced.localNumber === definition.localNumber;
-      this.writeDefinition(isReplaced ? definition : this.announced);
-      this.announced = null;
+  /** Writes a message, and its definition if necessary. Returns the offset of the message. */
+  writeMessage(definition: Definition, bytes: Uint8Array): number {
+    if (this.pending) {
+      const isReplaced = this.pending.localNumber === definition.localNumber;
+      this.appendDefinition(isReplaced ? definition : this.pending);
+      this.pending = null;
     }
-    if (this.active[definition.localNumber] !== definition) this.writeDefinition(definition);
+    if (this.active[definition.localNumber] !== definition) this.appendDefinition(definition);
     return this.append(bytes);
   }
 
+  /** Completes the header and adds the checksum. */
   finish(): Uint8Array {
-    this.writeUnused();
+    this.writeUnusedDefinition();
     const { headerSize, bytes: original } = this.original;
     this.view.setUint32(4, this.length - headerSize, true);
     const headerHasChecksum = headerSize >= 14 && (original[12] !== 0 || original[13] !== 0);
@@ -112,13 +126,16 @@ class MessageWriter {
     return this.bytes.slice(0, this.length);
   }
 
-  /** Writes a definition that no message uses, as in the original. If its messages were all left out, it is left out too. */
-  private writeUnused() {
-    if (this.announced && !this.hasSkipped) this.writeDefinition(this.announced);
-    this.announced = null;
+  /**
+   * Writes a definition that no message uses, as in the original. If its messages were all left
+   * out, it is left out too.
+   */
+  private writeUnusedDefinition() {
+    if (this.pending && !this.hasSkipped) this.appendDefinition(this.pending);
+    this.pending = null;
   }
 
-  private writeDefinition(definition: Definition) {
+  private appendDefinition(definition: Definition) {
     this.append(definition.bytes);
     this.active[definition.localNumber] = definition;
   }

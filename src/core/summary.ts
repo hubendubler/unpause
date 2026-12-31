@@ -1,9 +1,10 @@
 /**
- * Updates the summaries in a file: every lap and the whole session have a message with totals, averages and maxima.
+ * Updates the summaries in a file: every lap and the whole session have a message with totals,
+ * averages and maxima.
  *
- * The device measures more often than once per second, so its values cannot be calculated from the samples exactly.
- * Instead, they are calculated from the samples twice, with the old and with the new pauses, and only the
- * difference is applied to the stored values.
+ * The device measures more often than once per second, so its values cannot be calculated from the
+ * samples exactly. Instead, they are calculated from the samples twice, with the old and with the
+ * new pauses, and only the difference is applied to the stored values.
  */
 
 import { type RecalculatedCounter, roundHalfToEven } from './counters';
@@ -191,7 +192,10 @@ function updateStatistics(
   }
 }
 
-/** The stored extreme can lie beyond all samples. It stays valid unless the most extreme sample is paused now. */
+/**
+ * The stored extreme can lie beyond all samples. It stays valid unless the most extreme sample is
+ * paused now.
+ */
 function newExtreme(
   extreme: (a: number, b: number) => number,
   stored: number,
@@ -211,8 +215,8 @@ function updatePower(
 ) {
   if (message.get(fields.work) && before.work) {
     update(message, fields.work, stored => (stored * after.work) / before.work);
-    if (seconds > 0)
-      update(message, fields.averagePower, () => message.get(fields.work)! / seconds);
+    const work = message.get(fields.work)!;
+    if (seconds > 0) update(message, fields.averagePower, () => work / seconds);
   }
 
   const stored = message.get(fields.normalizedPower);
@@ -323,7 +327,10 @@ function calculateNormalizedPower(power: number[]): number {
   return (sumOfFourthPowers / windows) ** 0.25;
 }
 
-/** Adds up the time in each zone. A zone is given by its upper limit, and the last one also contains everything above it. */
+/**
+ * Adds up the time in each zone. A zone is given by its upper limit, and the last one also contains
+ * everything above it.
+ */
 function calculateZones(
   values: Int32Array,
   active: Uint8Array,

@@ -1,129 +1,162 @@
-/** Numbers and times as the rider reads them. */
+/** Converts numbers and times to text and back. */
 
 import { signal } from '@preact/signals';
 import type { OpenRide } from '../engine/engine';
+import { readSetting, writeSetting } from './settings';
 
-const remembered = () => {
-  try {
-    return localStorage.getItem('unpause.units');
-  } catch {
-    return null;
-  }
-};
-/** Metric, unless the rider once chose miles. */
-export const miles = signal(remembered() === 'mi');
-export function setMiles(on: boolean) {
-  miles.value = on;
-  try {
-    localStorage.setItem('unpause.units', on ? 'mi' : 'km');
-  } catch {
-    /* not remembered then */
-  }
+const METRES_PER_MILE = 1609.344;
+const METRES_PER_FOOT = 0.3048;
+const DAY = 86400;
+
+// --- distances and speeds ------------------------------------------------------------------------
+
+export const miles = signal(readSetting('units') === 'mi');
+
+export function setMiles(usesMiles: boolean) {
+  miles.value = usesMiles;
+  writeSetting('units', usesMiles ? 'mi' : 'km');
 }
 
-const two = (n: number) => String(n).padStart(2, '0');
-const fixed = [0, 1, 2].map(
-  d => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }),
-);
-const num = (x: number, digits: number) =>
-  fixed[digits].format(Math.abs(x) < 0.5 / 10 ** digits ? 0 : x).replace('-', '\u2212');
-
-const MILE = 1609.344,
-  FOOT = 0.3048;
-export const inUnits = (metres: number) => metres / (miles.value ? MILE : 1000);
-export const unit = () => (miles.value ? 'mi' : 'km');
+export const distanceUnit = () => (miles.value ? 'mi' : 'km');
 export const speedUnit = () => (miles.value ? 'mph' : 'km/h');
-/** m/s to the rider's unit. */
-export const speedScale = () => (miles.value ? 3600 / MILE : 3.6);
 export const climbUnit = () => (miles.value ? 'ft' : 'm');
 
-export const km = (metres: number, digits = 2) => num(inUnits(metres), digits);
-export const kmLong = (metres: number) =>
-  `${km(metres, Math.abs(inUnits(metres)) >= 100 ? 1 : 2)}\u00a0${unit()}`;
-/** Short distances in metres, longer ones in km. */
-export const reach = (metres: number) =>
-  !miles.value && Math.abs(metres) < 995 ? `${num(metres, 0)}\u00a0m` : kmLong(metres);
-export const speed = (mps: number) => num(mps * speedScale(), 1);
-export const climb = (m: number) => num(miles.value ? m / FOOT : m, 0);
-export const whole = (x: number) => num(x, 0);
+/** Converts metres to kilometres or miles. */
+export const inUnits = (metres: number) => metres / (miles.value ? METRES_PER_MILE : 1000);
+/** The number of km/h or mph in one metre per second. */
+export const speedScale = () => (miles.value ? 3600 / METRES_PER_MILE : 3.6);
+
+export const distance = (metres: number, digits = 2) => decimal(inUnits(metres), digits);
+export const speed = (metresPerSecond: number) => decimal(metresPerSecond * speedScale(), 1);
+export const climb = (metres: number) => whole(miles.value ? metres / METRES_PER_FOOT : metres);
+export const whole = (value: number) => decimal(value, 0);
+
+/** A distance with its unit. Short ones are in metres: 850 m, 12.34 km, 123.4 km. */
+export function reach(metres: number): string {
+  const usesMetres = !miles.value && Math.abs(metres) < 995;
+  if (usesMetres) return `${whole(metres)}\u00a0m`;
+  const digits = Math.abs(inUnits(metres)) >= 100 ? 1 : 2;
+  return `${distance(metres, digits)}\u00a0${distanceUnit()}`;
+}
+
+const decimalFormats = [0, 1, 2].map(
+  digits =>
+    new Intl.NumberFormat('en-GB', {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }),
+);
+
+function decimal(value: number, digits: number): string {
+  const roundsToZero = Math.abs(value) < 0.5 / 10 ** digits;
+  const text = decimalFormats[digits].format(roundsToZero ? 0 : value);
+  return text.replace('-', '\u2212');
+}
+
+// --- durations -----------------------------------------------------------------------------------
+
+const twoDigits = (value: number) => String(value).padStart(2, '0');
+
+function splitDuration(duration: number) {
+  const total = Math.abs(Math.round(duration));
+  return {
+    hours: Math.floor(total / 3600),
+    minutes: Math.floor(total / 60) % 60,
+    seconds: total % 60,
+  };
+}
 
 /** 1:02:11 */
-export function hms(seconds: number): string {
-  const s = Math.abs(Math.round(seconds)),
-    h = Math.floor(s / 3600);
-  return `${h}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+export function hms(duration: number): string {
+  const { hours, minutes, seconds } = splitDuration(duration);
+  return `${hours}:${twoDigits(minutes)}:${twoDigits(seconds)}`;
 }
+
 /** 5:46 or 1:02:11 */
-export function short(seconds: number): string {
-  const s = Math.abs(Math.round(seconds));
-  return s >= 3600 ? hms(s) : `${Math.floor(s / 60)}:${two(s % 60)}`;
+export function short(duration: number): string {
+  const { hours, minutes, seconds } = splitDuration(duration);
+  return hours ? hms(duration) : `${minutes}:${twoDigits(seconds)}`;
 }
+
 /** 5 min 36 s */
-export function words(seconds: number): string {
-  const s = Math.abs(Math.round(seconds)),
-    h = Math.floor(s / 3600),
-    m = Math.floor(s / 60) % 60;
-  if (h) return m ? `${h}\u00a0h ${m}\u00a0min` : `${h}\u00a0h`;
-  if (m) return s % 60 ? `${m}\u00a0min ${s % 60}\u00a0s` : `${m}\u00a0min`;
-  return `${s}\u00a0s`;
+export function words(duration: number): string {
+  const { hours, minutes, seconds } = splitDuration(duration);
+  const parts: string[] = [];
+  if (hours) parts.push(`${hours}\u00a0h`);
+  if (minutes) parts.push(`${minutes}\u00a0min`);
+  if (!hours && (seconds || !minutes)) parts.push(`${seconds}\u00a0s`);
+  return parts.join(' ');
 }
 
-/** Wall-clock time of a FIT second. */
-export function clock(r: OpenRide, fit: number, seconds = true): string {
-  const s = (((r.clock0 + Math.round(fit - r.t0)) % 86400) + 86400) % 86400;
-  return `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}${seconds ? ':' + two(s % 60) : ''}`;
+// --- times of day --------------------------------------------------------------------------------
+
+/** Converts FIT seconds to local time, in seconds since 1970. */
+const toLocal = ({ localStart, t0 }: OpenRide, time: number) => localStart + time - t0;
+const secondOfDay = (localTime: number) => ((localTime % DAY) + DAY) % DAY;
+
+/** 08:25:10 or 08:25 */
+export function clock(openRide: OpenRide, time: number, withSeconds = true): string {
+  const localTime = openRide.localStart + Math.round(time - openRide.t0);
+  const { hours, minutes, seconds } = splitDuration(secondOfDay(localTime));
+  const text = `${twoDigits(hours)}:${twoDigits(minutes)}`;
+  return withSeconds ? `${text}:${twoDigits(seconds)}` : text;
 }
 
-const localDay = (r: OpenRide, fit: number) => Math.floor((r.clock0 + fit - r.t0) / 86400);
-export const severalDays = (r: OpenRide) => localDay(r, r.t0) !== localDay(r, r.t0 + r.length - 1);
-const weekday = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: 'UTC' });
-const weekdayAndDay = new Intl.DateTimeFormat('en-GB', {
-  weekday: 'short',
-  day: 'numeric',
-  timeZone: 'UTC',
-});
-/** The time, with the weekday if the ride runs over midnight. */
-export const when = (r: OpenRide, fit: number, seconds = true) =>
-  (severalDays(r) ? weekday.format((r.clock0 + fit - r.t0) * 1000) + ' ' : '') +
-  clock(r, fit, seconds);
-export const dayMark = (r: OpenRide, fit: number) =>
-  weekdayAndDay.format((r.clock0 + fit - r.t0) * 1000);
-
-/** Reads what the rider typed: 8:25:10, 8.25, 082510. Takes the moment closest to `near`. */
-export function parseClock(r: OpenRide, text: string, near: number): number | null {
-  const parts = text
-    .trim()
-    .split(/[^0-9]+/)
-    .filter(Boolean);
-  let h: number, m: number, s: number;
-  if (parts.length === 1 && /^\d{3,6}$/.test(parts[0])) {
-    const d = parts[0].length <= 4 ? parts[0].padStart(4, '0') + '00' : parts[0].padStart(6, '0');
-    [h, m, s] = [+d.slice(0, 2), +d.slice(2, 4), +d.slice(4)];
-  } else if (parts.length === 2 || parts.length === 3)
-    [h, m, s] = [+parts[0], +parts[1], +(parts[2] ?? 0)];
-  else return null;
-  if (h > 23 || m > 59 || s > 59) return null;
-  const now = (((r.clock0 + near - r.t0) % 86400) + 86400) % 86400;
-  let by = h * 3600 + m * 60 + s - now;
-  if (by > 43200) by -= 86400;
-  else if (by < -43200) by += 86400;
-  return near + by;
+/** The time of day, with the weekday if the ride goes on over midnight. */
+export function when(openRide: OpenRide, time: number, withSeconds = true): string {
+  const text = clock(openRide, time, withSeconds);
+  if (!takesSeveralDays(openRide)) return text;
+  return `${weekday.format(toLocal(openRide, time) * 1000)} ${text}`;
 }
 
-const oneDay = new Intl.DateTimeFormat('en-GB', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-const fewDays = new Intl.DateTimeFormat('en-GB', {
-  day: 'numeric',
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-export const day = (r: OpenRide) =>
-  severalDays(r)
-    ? fewDays.formatRange(r.clock0 * 1000, (r.clock0 + r.length - 1) * 1000)
-    : oneDay.format(r.clock0 * 1000);
+/** Sun 14 */
+export function dayMark(openRide: OpenRide, time: number): string {
+  return weekdayAndDay.format(toLocal(openRide, time) * 1000);
+}
+
+/** Sunday 14 June 2026, or 14–19 June 2026 */
+export function day(openRide: OpenRide): string {
+  const { localStart, length } = openRide;
+  if (!takesSeveralDays(openRide)) return longDate.format(localStart * 1000);
+  return dateWithoutWeekday.formatRange(localStart * 1000, (localStart + length - 1) * 1000);
+}
+
+function takesSeveralDays({ localStart, length }: OpenRide): boolean {
+  return Math.floor(localStart / DAY) !== Math.floor((localStart + length - 1) / DAY);
+}
+
+// Local times are formatted as if they were UTC, so that the time zone of the browser does not
+// matter.
+const dateFormat = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' });
+const weekday = dateFormat({ weekday: 'short' });
+const weekdayAndDay = dateFormat({ weekday: 'short', day: 'numeric' });
+const dateWithoutWeekday = dateFormat({ day: 'numeric', month: 'long', year: 'numeric' });
+const longDate = dateFormat({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+/**
+ * Reads a time of day that the rider has typed, for example 8:25:10, 8.25 or 082510.
+ * Returns FIT seconds. On rides over several days, it is the day that is closest to `near`.
+ */
+export function parseClock(openRide: OpenRide, text: string, near: number): number | null {
+  const parts = splitClock(text);
+  if (!parts) return null;
+  const [hours, minutes, seconds = 0] = parts.map(Number);
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+
+  const typed = hours * 3600 + minutes * 60 + seconds;
+  let difference = typed - secondOfDay(toLocal(openRide, near));
+  if (difference > DAY / 2) difference -= DAY;
+  else if (difference < -DAY / 2) difference += DAY;
+  return near + difference;
+}
+
+/** Splits a time into hours, minutes and perhaps seconds. */
+function splitClock(text: string): string[] | null {
+  const numbers = text.match(/\d+/g) ?? [];
+  if (numbers.length === 2 || numbers.length === 3) return numbers;
+  const isWithoutSeparators = numbers.length === 1 && /^\d{3,6}$/.test(numbers[0]);
+  if (!isWithoutSeparators) return null;
+  const hasSeconds = numbers[0].length > 4;
+  return numbers[0].padStart(hasSeconds ? 6 : 4, '0').match(/\d\d/g);
+}

@@ -3,7 +3,7 @@
 import { signal } from '@preact/signals';
 import type { Repaired } from '../core/repair';
 import { engine } from '../engine/client';
-import { type Piece, pauses, ride } from './store';
+import { type EditablePause, pauses, ride } from './store';
 
 export interface Saved {
   name: string;
@@ -14,11 +14,11 @@ export const saving = signal(false);
 export const saved = signal<Saved | null>(null);
 export const saveProblem = signal<string | null>(null);
 
-let prepared: { pauses: Piece[]; file: Promise<Repaired> } | null = null;
+let prepared: { pauses: EditablePause[]; file: Promise<Repaired> } | null = null;
 
 /**
- * Creates the file for the current pauses, unless that has been done already.
- * The page calls this shortly after each edit, so the file is usually ready before the rider saves it.
+ * Creates the file for the current pauses, unless that has been done already. The page calls this
+ * shortly after each edit, so the file is usually ready before the rider saves it.
  */
 export function prepareFile(): Promise<Repaired> {
   if (prepared?.pauses !== pauses.value) {

@@ -1,8 +1,10 @@
-/** Dragging a pause: one of its ends, on the timeline or the map, or a new pause on the timeline. */
+/**
+ * Dragging a pause: one of its ends, on the timeline or the map, or a new pause on the timeline.
+ */
 
 import { batch, signal } from '@preact/signals';
-import { commit, moveEdge, newId, withNew } from './edit';
-import { hover, repaint } from './stage';
+import { commit, moveEdge, newId, withNewPause } from './edit';
+import { hover, repaint } from './painters';
 import {
   adding,
   dragging,
@@ -10,18 +12,24 @@ import {
   pauses,
   pickAt,
   picked,
-  type Piece,
+  type EditablePause,
   ride,
   selected,
-  stillNear,
+  standstillsNear,
 } from './store';
 
 export type Edge = 'start' | 'end';
 
-/** The end that is being dragged, and the recorded pause around it in seconds since the start of the ride. */
+/**
+ * The end that is being dragged, and the recorded pause around it in seconds since the start of the
+ * ride.
+ */
 export const held = signal<{ id: string; edge: Edge; from: number; to: number } | null>(null);
 
-/** Times are in FIT seconds, unless they are called `second`: those count from the start of the ride. */
+/**
+ * Times are in FIT seconds, unless they are called `second`: those count from the start of the
+ * ride.
+ */
 abstract class PauseDrag {
   /** Where the drag began. */
   abstract readonly startSecond: number;
@@ -37,14 +45,14 @@ abstract class PauseDrag {
       ...movements.flatMap(({ start, end, stops }) => [start, end, ...stops.flat()]),
       ...recorded.flatMap(({ start, end }) => [start, end]),
     ];
-    hover.t = null;
+    hover.second = null;
     dragging.value = true;
     addEventListener('keydown', this.cancelOnEscape, true);
     repaint();
   }
 
   /** The list of pauses with the pointer at this time. */
-  protected abstract pausesAt(time: number): Piece[];
+  protected abstract pausesAt(time: number): EditablePause[];
 
   /** Follows the pointer. If a snap time is at most `reach` seconds away, it is used instead. */
   move(second: number, reach: number) {
@@ -73,12 +81,12 @@ abstract class PauseDrag {
     const { t0 } = ride.value!;
     const time = t0 + second;
     // Standstills only count if they are wide enough to be seen.
-    const standstills = stillNear(second, reach).filter(
-      ({ start, end }) => end - start > reach / 2,
+    const standstills = standstillsNear(second, reach).filter(
+      ({ from, to }) => to - from > reach / 2,
     );
     const candidates = [
       ...this.snapTimes,
-      ...standstills.flatMap(({ start, end }) => [t0 + start, t0 + end]),
+      ...standstills.flatMap(({ from, to }) => [t0 + from, t0 + to]),
     ];
 
     let closest = time;
@@ -115,7 +123,7 @@ export class EdgeDrag extends PauseDrag {
       ride: { recorded },
     } = ride.value!;
     const pause = this.pausesBefore.find(item => item.id === id)!;
-    const around = recorded[pause.src] ?? pause;
+    const around = recorded[pause.source] ?? pause;
     this.startSecond = pause[edge] - t0;
     if (selected.value !== id) pickAt(id);
     held.value = { id, edge, from: around.start - t0, to: around.end - t0 };
@@ -142,12 +150,15 @@ export class NewPauseDrag extends PauseDrag {
   }
 
   protected pausesAt(time: number) {
-    const [list, covering] = withNew(this.pausesBefore, this.id, this.startTime, time);
-    if (selected.value !== covering.id) {
-      selected.value = covering.id;
-      picked.value = { stop: null };
-    }
+    const { list, pause } = withNewPause(this.pausesBefore, this.id, this.startTime, time);
+    this.select(pause.id);
     return list;
+  }
+
+  private select(id: string) {
+    if (selected.value === id) return;
+    selected.value = id;
+    picked.value = { stop: null };
   }
 
   override finish(keep: boolean) {

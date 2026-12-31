@@ -52,7 +52,10 @@ export interface Ride {
   climbingFields: ClimbingFields;
   /** The pauses in the file. */
   recorded: Pause[];
-  /** For every recorded pause, the pauses that should replace it. A pause without riding in it is replaced by itself. */
+  /**
+   * For every recorded pause, the pauses that should replace it. A pause without riding in it is
+   * replaced by itself.
+   */
   suggested: Pause[][];
   /** All movement during pauses, even if it is probably not riding. */
   found: MovementInPause[];
@@ -123,7 +126,10 @@ export function readRide(file: FitFile): Ride {
   };
 }
 
-/** Wahoo stores ascent and descent in developer fields, whose names and numbers are described in the file. */
+/**
+ * Wahoo stores ascent and descent in developer fields, whose names and numbers are described in the
+ * file.
+ */
 function readClimbingFields(file: FitFile): ClimbingFields {
   const descriptions = file.find(MessageType.fieldDescription).map(i => file.message(i));
   const fieldNamed = (name: string) => {
@@ -165,7 +171,9 @@ function readPauses(file: FitFile, samples: Samples): Pause[] {
   return pausesFromSamples(samples, pauses);
 }
 
-/** Reads the pauses from the events that the device writes when the timer is stopped and started. */
+/**
+ * Reads the pauses from the events that the device writes when the timer is stopped and started.
+ */
 function pausesFromEvents(file: FitFile, samples: Samples): Pause[] {
   const pauses: Pause[] = [];
   let stop: { time: number; manual: boolean } | null = null;
@@ -178,7 +186,7 @@ function pausesFromEvents(file: FitFile, samples: Samples): Pause[] {
     const time = event.get(TIMESTAMP)!;
     const manual = event.get(EventField.trigger) !== EventTrigger.automatic;
     if (type === TimerEventType.start) {
-      if (stop)
+      if (stop) {
         pauses.push({
           start: stop.time,
           end: time,
@@ -186,13 +194,15 @@ function pausesFromEvents(file: FitFile, samples: Samples): Pause[] {
           manual: stop.manual,
           endManual: manual,
         });
+      }
       stop = null;
     } else if (!stop && STOP_TYPES.includes(type)) {
       stop = { time, manual };
     }
   }
 
-  // The stop at the end of a ride comes after the last sample. If samples follow, the ride ended while it was paused.
+  // The stop at the end of a ride comes after the last sample. If samples follow, the ride ended
+  // while it was paused.
   const lastTime = samples.time[samples.count - 1];
   if (stop && stop.time <= lastTime) {
     pauses.push({
@@ -206,7 +216,10 @@ function pausesFromEvents(file: FitFile, samples: Samples): Pause[] {
   return pauses;
 }
 
-/** Reads the pauses from the samples, for files whose events do not match them. The events only say who pressed the button. */
+/**
+ * Reads the pauses from the samples, for files whose events do not match them. The events only say
+ * who pressed the button.
+ */
 function pausesFromSamples({ count, time, active }: Samples, fromEvents: Pause[]): Pause[] {
   const pauses: Pause[] = [];
   let i = 0;
@@ -241,16 +254,12 @@ export function activeSamples(time: Float64Array, pauses: Pause[]): Uint8Array {
 }
 
 function calculateEstimates(samples: Samples): Estimates {
+  const hasCalories = (i: number) => samples.calories[i] !== MISSING;
   let calories = 0;
   let joules = 0;
   let seconds = 0;
   for (let i = 1; i < samples.count; i++) {
-    if (
-      !isCounted(samples, i) ||
-      samples.calories[i] === MISSING ||
-      samples.calories[i - 1] === MISSING
-    )
-      continue;
+    if (!isCounted(samples, i) || !hasCalories(i) || !hasCalories(i - 1)) continue;
     calories += samples.calories[i] - samples.calories[i - 1];
     joules += valueOrZero(samples.power[i]);
     seconds++;
@@ -258,9 +267,11 @@ function calculateEstimates(samples: Samples): Estimates {
   return { wheelFactor: calculateWheelFactor(samples), calories, joules, seconds };
 }
 
-/** Compares the distance of the device with speed × time, minute by minute, and takes the median. */
+/**
+ * Compares the distance of the device with speed × time, minute by minute, and takes the median.
+ */
 function calculateWheelFactor(samples: Samples): number {
-  const LEAST_METRES = 120;
+  const MIN_METRES = 120;
   const steps = recordedSteps(samples.distance);
   const ratios: number[] = [];
   let seconds = 0;
@@ -268,8 +279,10 @@ function calculateWheelFactor(samples: Samples): number {
   let speedSum = 0;
 
   const closeMinute = () => {
-    if (speedSum / 1000 > LEAST_METRES) ratios.push(distance / (speedSum / 10));
-    seconds = distance = speedSum = 0;
+    if (speedSum / 1000 > MIN_METRES) ratios.push(distance / (speedSum / 10));
+    seconds = 0;
+    distance = 0;
+    speedSum = 0;
   };
   for (let i = 1; i < samples.count; i++) {
     if (!isCounted(samples, i)) continue;

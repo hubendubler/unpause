@@ -93,8 +93,8 @@ function recalculateCounters(
 }
 
 /**
- * Turns records into paused records and the other way round where necessary, and corrects the counters in them.
- * Both message types have the same fields, so only the definition changes.
+ * Turns records into paused records and the other way round where necessary, and corrects the
+ * counters in them. Both message types have the same fields, so only the definition changes.
  */
 function editRecords(
   file: FitFile,
@@ -126,13 +126,9 @@ function editRecords(
         const shift = counters[counter].shifts[i];
         if (!shift || value === MISSING) continue;
         const field = counterField(counter, definition, climbingFields);
-        if (field)
-          numberType(field.typeCode)!.write(
-            view,
-            offset + field.offset,
-            value + shift,
-            definition.littleEndian,
-          );
+        if (!field) continue;
+        const { write } = numberType(field.typeCode)!;
+        write(view, offset + field.offset, value + shift, definition.littleEndian);
       }
     },
   };
@@ -191,10 +187,10 @@ function moveEndOfRide(
       if (value !== null) message.set(field, value + seconds);
     };
     const type = message.definition.messageType;
+    const isSummary = type === MessageType.lap || type === MessageType.session;
     add(TIMESTAMP, shift);
     if (type === MessageType.session) elapsed = message.get(SummaryField.elapsed);
-    if (type === MessageType.lap || type === MessageType.session)
-      add(SummaryField.elapsed, shift * 1000);
+    if (isSummary) add(SummaryField.elapsed, shift * 1000);
     if (type === MessageType.activity) {
       add(ActivityField.localTime, shift);
       // A Wahoo stores the elapsed time here, although the field is meant for the timer.
@@ -205,7 +201,10 @@ function moveEndOfRide(
   return changed;
 }
 
-/** Removes the events that stop and start the timer at the wrong time, and adds those that are missing. */
+/**
+ * Removes the events that stop and start the timer at the wrong time, and adds those that are
+ * missing.
+ */
 function replaceTimerEvents(
   file: FitFile,
   samples: Samples,

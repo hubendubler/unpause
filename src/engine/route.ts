@@ -2,14 +2,17 @@
 
 import { MISSING, type Samples } from '../core/samples';
 
-/** The route in the projection that web maps use, in metres from its centre: x to the east, y to the south. */
+/**
+ * The route in the projection that web maps use, in metres from its centre: x to the east, y to the
+ * south.
+ */
 export interface RouteData {
   /** Position for every second of the ride. NaN where the file has none. */
   x: Float32Array;
   y: Float32Array;
-  /** Half the width and height of the area that the route covers. */
-  w: number;
-  h: number;
+  /** Half the size of the area that the route covers. */
+  halfWidth: number;
+  halfHeight: number;
   /** The centre in degrees. */
   lat: number;
   lon: number;
@@ -22,15 +25,30 @@ export interface RouteData {
 export interface RouteLevel {
   /** The points are at least this many metres apart. */
   gap: number;
-  /** The seconds at which the points were recorded, in order. */
-  at: Uint32Array;
-  /** The bounds of every group of `BOX` points: west, north, east and south. Groups out of sight can be skipped. */
-  box: Float32Array;
+  /** The points, each as the second at which it was recorded. */
+  seconds: Uint32Array;
+  /**
+   * The bounds of every group of `BOX_SIZE` points: west, north, east and south.
+   * They make it possible to skip groups that are out of sight.
+   */
+  boxes: Float32Array;
 }
 
-export const BOX = 128;
+export const BOX_SIZE = 128;
 
-const EARTH_RADIUS = 6371008.8;
+/** Returns the index of the first point at or after a second. */
+export function indexOfSecond(seconds: Uint32Array, second: number): number {
+  let low = 0;
+  let high = seconds.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (seconds[middle] < second) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+export const EARTH_RADIUS = 6371008.8;
 const RADIANS_PER_SEMICIRCLE = Math.PI / 2 ** 31;
 const degrees = (radians: number) => (radians * 180) / Math.PI;
 /** Web Mercator stretches the latitude, more so towards the poles. */
@@ -58,7 +76,9 @@ export function createRoute(samples: Samples, seconds: number): RouteData {
     south = Math.min(south, northward);
     north = Math.max(north, northward);
   }
-  if (!points) return { x, y, w: 1, h: 1, lat: 0, lon: 0, points, levels: [] };
+  if (!points) {
+    return { x, y, halfWidth: 1, halfHeight: 1, lat: 0, lon: 0, points, levels: [] };
+  }
 
   const centreX = (west + east) / 2;
   const centreY = (south + north) / 2;
@@ -73,8 +93,8 @@ export function createRoute(samples: Samples, seconds: number): RouteData {
   return {
     x,
     y,
-    w: Math.max(1, ((east - west) / 2) * metres),
-    h: Math.max(1, ((north - south) / 2) * metres),
+    halfWidth: Math.max(1, ((east - west) / 2) * metres),
+    halfHeight: Math.max(1, ((north - south) / 2) * metres),
     lat: degrees(centreLatitude),
     lon: degrees(centreX),
     points,
@@ -84,13 +104,13 @@ export function createRoute(samples: Samples, seconds: number): RouteData {
 
 /** The first level contains all points. The gaps of the others are 3 m, 9 m, 27 m and so on. */
 function createLevels(x: Float32Array, y: Float32Array): RouteLevel[] {
-  let at = secondsWithPosition(x);
+  let seconds = secondsWithPosition(x);
   let gap = 0;
-  const levels = [{ gap, at, box: createBoxes(at, x, y) }];
-  while (at.length >= 1500 && gap <= 5000) {
+  const levels = [{ gap, seconds, boxes: createBoxes(seconds, x, y) }];
+  while (seconds.length >= 1500 && gap <= 5000) {
     gap = gap ? gap * 3 : 3;
-    at = thinOut(at, gap, x, y);
-    levels.push({ gap, at, box: createBoxes(at, x, y) });
+    seconds = thinOut(seconds, gap, x, y);
+    levels.push({ gap, seconds, boxes: createBoxes(seconds, x, y) });
   }
   return levels;
 }
@@ -115,10 +135,10 @@ function thinOut(points: Uint32Array, gap: number, x: Float32Array, y: Float32Ar
 }
 
 function createBoxes(points: Uint32Array, x: Float32Array, y: Float32Array): Float32Array {
-  const boxes = new Float32Array(Math.ceil(points.length / BOX) * 4);
-  for (let first = 0; first < points.length; first += BOX) {
-    // One more point, because the line leads on to the next box.
-    const group = points.subarray(first, first + BOX + 1);
+  const boxes = new Float32Array(Math.ceil(points.length / BOX_SIZE) * 4);
+  for (let first = 0; first < points.length; first += BOX_SIZE) {
+    // One more point, because the line continues to the next box.
+    const group = points.subarray(first, first + BOX_SIZE + 1);
     let west = Infinity;
     let north = Infinity;
     let east = -Infinity;
@@ -129,7 +149,7 @@ function createBoxes(points: Uint32Array, x: Float32Array, y: Float32Array): Flo
       east = Math.max(east, x[point]);
       south = Math.max(south, y[point]);
     }
-    boxes.set([west, north, east, south], (first / BOX) * 4);
+    boxes.set([west, north, east, south], (first / BOX_SIZE) * 4);
   }
   return boxes;
 }

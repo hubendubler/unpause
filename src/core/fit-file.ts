@@ -1,8 +1,8 @@
 /**
  * Reads .fit files.
  *
- * A .fit file is a sequence of messages. A definition message describes a layout: the fields of a message,
- * their sizes and their types. The data messages after it contain the values.
+ * A .fit file is a sequence of messages. A definition message describes a layout: the fields of a
+ * message, their sizes and their types. The data messages after it contain the values.
  */
 
 import { crc16 } from './crc';
@@ -20,7 +20,9 @@ export const MessageType = {
   deviceInfo: 23,
   activity: 34,
   fieldDescription: 206,
-  /** Not part of the protocol. A Wahoo writes this instead of a record while the timer is stopped. */
+  /**
+   * Not part of the protocol. A Wahoo writes this instead of a record while the timer is stopped.
+   */
   pausedRecord: 65280,
 } as const;
 
@@ -61,7 +63,10 @@ const developerKey = (developer: number, fieldNumber: number) =>
 
 /** The layout of a group of messages. */
 export class Definition {
-  /** Data messages refer to their definition by this number, from 0 to 15. It can be reused later in the file. */
+  /**
+   * Data messages refer to their definition by this number, from 0 to 15. It can be reused later in
+   * the file.
+   */
   readonly localNumber: number;
   readonly littleEndian: boolean;
   readonly messageType: number;
@@ -92,11 +97,9 @@ export class Definition {
       const start = 6 + 3 * fieldCount;
       for (let i = 0; i < bytes[start]; i++) {
         const [fieldNumber, size, developer] = bytes.subarray(start + 1 + 3 * i);
-        addField(
-          developerKey(developer, fieldNumber),
-          size,
-          size === 2 ? TypeCode.uint16 : TypeCode.byte,
-        );
+        // The type is only given in another message. The fields that this app reads have two bytes.
+        const typeCode = size === 2 ? TypeCode.uint16 : TypeCode.byte;
+        addField(developerKey(developer, fieldNumber), size, typeCode);
       }
     }
     this.messageSize = offset;
@@ -112,12 +115,10 @@ export class Definition {
 
   /** Checks that the fields which both definitions have are stored in the same way. */
   isCompatibleWith(other: Definition): boolean {
-    for (const [key, field] of this.fields) {
+    return [...this.fields].every(([key, { size, typeCode }]) => {
       const otherField = other.fields.get(key);
-      if (otherField && (otherField.size !== field.size || otherField.typeCode !== field.typeCode))
-        return false;
-    }
-    return true;
+      return !otherField || (otherField.size === size && otherField.typeCode === typeCode);
+    });
   }
 }
 
@@ -209,8 +210,8 @@ export class FitFile {
   }
 
   /**
-   * Notes where each message starts and which definition it uses.
-   * Messages differ in size and there is no table of contents, so this has to read the header of every message.
+   * Notes where each message starts and which definition it uses. Messages differ in size and there
+   * is no table of contents, so this has to read the header of every message.
    */
   private indexMessages(end: number): MessageIndex {
     const expectedCount = Math.ceil(this.bytes.length / 32);
@@ -221,8 +222,9 @@ export class FitFile {
     while (offset < end) {
       const header = this.bytes[offset];
       const localNumber = header & LOCAL_NUMBER;
-      if (header & HAS_COMPRESSED_TIMESTAMP)
+      if (header & HAS_COMPRESSED_TIMESTAMP) {
         throw new FitError('unsupported', 'compressed timestamps');
+      }
 
       if (header & IS_DEFINITION) {
         const definition = this.readDefinition(offset);
@@ -273,9 +275,10 @@ function checkFile(bytes: Uint8Array, view: DataView): number {
   const headerSize = bytes[0];
   const end = headerSize + view.getUint32(4, true);
   const endOfChecksum = end + 2;
-  if (endOfChecksum > bytes.length || crc16(bytes, 0, endOfChecksum) !== 0)
-    throw new FitError('damaged');
-  if (endOfChecksum !== bytes.length) throw new FitError('chained');
+  if (endOfChecksum > bytes.length) throw new FitError('damaged');
+  // The checksum of a file together with its own checksum is zero.
+  if (crc16(bytes, 0, endOfChecksum) !== 0) throw new FitError('damaged');
+  if (endOfChecksum < bytes.length) throw new FitError('chained');
   return end;
 }
 

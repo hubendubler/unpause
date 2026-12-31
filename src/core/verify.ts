@@ -5,7 +5,10 @@ import { mergeOverlapping, type Pause } from './pauses';
 import type { Repaired } from './repair';
 import { readRide, storedTotals } from './ride';
 
-/** Reads the repaired file again and throws an error unless it contains the wanted pauses and its totals add up. */
+/**
+ * Reads the repaired file again and throws an error unless it contains the wanted pauses and its
+ * totals add up.
+ */
 export function verify(original: FitFile, wantedPauses: Pause[], repaired: Repaired): void {
   const file = new FitFile(repaired.bytes);
   const { recorded, samples } = readRide(file);
