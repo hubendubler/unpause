@@ -77,7 +77,7 @@ abstract class PauseDrag {
   }
 
   /** Returns the time for a second of the ride, or the closest snap time within reach. */
-  protected snap(second: number, reach: number): number {
+  snap(second: number, reach: number): number {
     const { t0 } = ride.value!;
     const time = t0 + second;
     // Standstills only count if they are wide enough to be seen.

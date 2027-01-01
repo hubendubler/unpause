@@ -33,7 +33,7 @@ function createLevels(values: Float32Array): Float32Array[] {
 }
 
 /** Replaces each pair of neighbouring values with its average. */
-function halve(values: Float32Array): Float32Array {
+export function halve(values: Float32Array): Float32Array {
   const halved = new Float32Array(Math.ceil(values.length / 2));
   for (let i = 0; i < halved.length; i++) {
     const first = values[2 * i];

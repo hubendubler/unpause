@@ -20,7 +20,7 @@ export interface Samples {
   message: Uint32Array;
   /** Seconds since the FIT epoch. */
   time: Float64Array;
-  /** 1 while the timer was running, 0 while it was paused. */
+  /** 0 for the samples in a pause, 1 for all others. */
   active: Uint8Array;
   /** Distance since the start in cm. */
   distance: Float64Array;

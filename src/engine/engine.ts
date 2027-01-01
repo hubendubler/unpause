@@ -38,7 +38,8 @@ export interface OpenRide {
   madeUp: boolean;
 }
 
-const SAMPLE_RIDE: SynthOptions = {
+/** The ride behind the button "Try a made-up ride". */
+export const SAMPLE_RIDE: SynthOptions = {
   seconds: 6600,
   start: '2026-06-14T09:12:00',
   utcOffset: 7200,

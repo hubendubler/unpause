@@ -1,8 +1,8 @@
 /** What the mouse, fingers, the wheel and the keyboard do on the map. */
 
-import { interrupt } from '../opening';
 import { hover, setHover } from '../painters';
 import { EdgeDrag } from '../pause-drag';
+import { interrupt } from '../presentation';
 import { wide } from '../stage';
 import { pickAt, ride, selected } from '../store';
 import { glide, showAround, view } from '../view';

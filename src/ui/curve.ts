@@ -45,7 +45,7 @@ export function createCurve(
  * seconds. The curve gradually blends into the next level while zooming out. Otherwise it would
  * jump when the level changes.
  */
-function chooseLevel(
+export function chooseLevel(
   levelCount: number,
   secondsPerPixel: number,
 ): { level: number; blend: number } {

@@ -1,6 +1,7 @@
 import { useEffect } from 'preact/hooks';
 import { redo, remove, undo } from '../edit';
-import { interrupt, leave } from '../opening';
+import { leave } from '../opening';
+import { interrupt } from '../presentation';
 import { adding, opening, pickAt, ride, selected } from '../store';
 import { Editor } from './editor';
 import { dropping, useFileDrop } from './files';

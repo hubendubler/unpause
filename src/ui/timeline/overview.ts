@@ -6,8 +6,8 @@
 import type { OpenRide } from '../../engine/engine';
 import { createCurve } from '../curve';
 import { CachedLayer } from '../layer';
-import { interrupt } from '../opening';
 import { addPainter } from '../painters';
+import { interrupt } from '../presentation';
 import type { Painter } from '../render-loop';
 import { restoredRanges, shownPauses } from '../stage';
 import { ride } from '../store';

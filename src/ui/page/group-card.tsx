@@ -4,7 +4,7 @@ import type { Movement } from '../../core/pauses';
 import type { OpenRide } from '../../engine/engine';
 import { choose, include } from '../edit';
 import { reach, when, words } from '../format';
-import { interrupt } from '../opening';
+import { interrupt } from '../presentation';
 import type { Group } from '../store';
 import { showAround } from '../view';
 import { Choice } from './controls';

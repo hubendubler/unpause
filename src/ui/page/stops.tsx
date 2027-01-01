@@ -4,7 +4,7 @@ import type { Stop } from '../../core/pauses';
 import type { OpenRide } from '../../engine/engine';
 import { add, release } from '../edit';
 import { when, words } from '../format';
-import { interrupt } from '../opening';
+import { interrupt } from '../presentation';
 import { lead, pauseOver, type EditablePause, picked, selected, stops } from '../store';
 import { showAll, showAround } from '../view';
 import { Fold } from './controls';

@@ -41,7 +41,22 @@ export interface Repaired {
 
 const COUNTERS = ['distance', 'calories', 'ascent', 'descent'] as const;
 
-export function repair(file: FitFile, ride: Ride, wantedPauses: Pause[]): Repaired {
+export function repair(file: FitFile, ride: Ride, pauses: Pause[]): Repaired {
+  const { edits, active } = planRepair(file, ride, pauses);
+  const { samples } = ride;
+  return {
+    bytes: writeFit(file, edits),
+    restored: active.filter((value, i) => value > samples.active[i]).length,
+    removed: active.filter((value, i) => value < samples.active[i]).length,
+  };
+}
+
+/** Finds out which messages have to change. `active` marks the samples that count afterwards. */
+export function planRepair(
+  file: FitFile,
+  ride: Ride,
+  wantedPauses: Pause[],
+): { edits: Edits; active: Uint8Array } {
   const { samples } = ride;
   const pauses = mergeOverlapping(wantedPauses);
   const active = activeSamples(samples.time, pauses);
@@ -51,12 +66,7 @@ export function repair(file: FitFile, ride: Ride, wantedPauses: Pause[]): Repair
   updateSummaries(file, samples, active, counters, replaced);
   const { removed, inserted } = replaceTimerEvents(file, samples, pauses, replaced);
   const { definitionFor, adjust } = editRecords(file, ride, active, counters);
-
-  return {
-    bytes: writeFit(file, { replaced, removed, inserted, definitionFor, adjust }),
-    restored: active.filter((value, i) => value > samples.active[i]).length,
-    removed: active.filter((value, i) => value < samples.active[i]).length,
-  };
+  return { edits: { replaced, removed, inserted, definitionFor, adjust }, active };
 }
 
 function recalculateCounters(

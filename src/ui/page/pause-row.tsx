@@ -4,7 +4,7 @@ import type { ComponentChildren } from 'preact';
 import type { OpenRide } from '../../engine/engine';
 import { remove } from '../edit';
 import { when, words } from '../format';
-import { interrupt } from '../opening';
+import { interrupt } from '../presentation';
 import { adding, type EditablePause, picked, selected } from '../store';
 import { showAround } from '../view';
 import { TimeField } from './time-field';

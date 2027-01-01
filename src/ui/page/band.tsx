@@ -1,11 +1,11 @@
 /** The dark band with the timeline, the overview and their buttons. */
 
-import type { ComponentChildren } from 'preact';
+import { type ComponentChildren, createRef } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import type { OpenRide } from '../../engine/engine';
 import { addInView } from '../add-in-view';
 import { canRedo, canUndo, redo, undo } from '../edit';
-import { interrupt } from '../opening';
+import { interrupt } from '../presentation';
 import { adding } from '../store';
 import { Overview } from '../timeline/overview';
 import { Timeline } from '../timeline/timeline';
@@ -13,7 +13,14 @@ import { showAll, view, zoom, zoomed } from '../view';
 import { Icon } from './controls';
 import { showPause } from './pause-row';
 
-export function Band({ openRide }: { openRide: OpenRide }) {
+const band = createRef<HTMLElement>();
+
+interface Props {
+  openRide: OpenRide;
+  label?: string;
+}
+
+export function Band({ openRide, label = 'Timeline' }: Props) {
   const chart = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -25,7 +32,7 @@ export function Band({ openRide }: { openRide: OpenRide }) {
     };
   }, []);
   return (
-    <section class="band" aria-label="Timeline">
+    <section class="band" aria-label={label} ref={band}>
       <div class="tools">
         <Tool label="Undo" disabled={!canUndo.value} onClick={undo}>
           <Icon name="undo" />
@@ -94,7 +101,7 @@ export function onAddPause(openRide: OpenRide, event: MouseEvent) {
   }
   adding.value = !adding.value;
   if (adding.value) {
-    document.querySelector('.band')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    band.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 }
 

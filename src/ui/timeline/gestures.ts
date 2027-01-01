@@ -3,9 +3,9 @@
 import { addInView } from '../add-in-view';
 import { add } from '../edit';
 import { clamp } from '../motion';
-import { interrupt } from '../opening';
 import { hover, repaint, setHover } from '../painters';
 import { type Edge, EdgeDrag, NewPauseDrag } from '../pause-drag';
+import { interrupt } from '../presentation';
 import { animate } from '../render-loop';
 import { type ShownPause, shownPauses } from '../stage';
 import { adding, dragging, pauses, pickAt, type Range, ride, selected, stops } from '../store';
