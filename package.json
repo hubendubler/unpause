@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "description": "Brings back the kilometres a Wahoo ELEMNT recorded while it was paused. Runs entirely in the browser.",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.12"

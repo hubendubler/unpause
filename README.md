@@ -37,3 +37,7 @@ Never commit a real ride, because it shows where you live. Git ignores `.fit` fi
 ## Credits
 
 Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org) and [OpenMapTiles](https://openmaptiles.org). The fonts are Sofia Sans and D-DIN, both under the SIL Open Font License. Unpause is not affiliated with Wahoo Fitness.
+
+## License
+
+[MIT](LICENSE). The terms of the libraries and fonts are at the end of the built page.
