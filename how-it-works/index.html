@@ -1,0 +1,919 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>How Unpause works</title>
+    <meta
+      name="description"
+      content="How Unpause repairs .fit files of bike rides with a forgotten pause, how its code is structured, and why it stays fast with large files."
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1a1a19" media="(prefers-color-scheme: dark)" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f7b80a'/%3E%3Crect x='3' y='3' width='26' height='26' rx='4.5' fill='none' stroke='%23000' stroke-width='2'/%3E%3Cpath d='M12 10v12M20 10v12' stroke='%23000' stroke-width='4'/%3E%3Cpath d='M5 27 27 5' stroke='%23cc0a0a' stroke-width='3.5'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header class="opener">
+      <div class="opener-text">
+        <h1>How Unpause works</h1>
+        <p>
+          You pause the recording at a café, ride on and forget to resume it.
+          <a href="../">Unpause</a>
+          brings the missing kilometres back.
+        </p>
+      </div>
+      <p class="opener-number">
+        <span id="opener-distance">0.0 km</span> <small id="opener-note">recorded</small>
+      </p>
+      <div id="opener">
+        <canvas
+          class="drawing"
+          role="img"
+          aria-label="A cyclist pauses the recording at a café, rides on and forgets to resume it. This part of the road stays striped. If you pull the sign at its end back to the café, the road is filled."
+        ></canvas>
+        <button
+          type="button"
+          class="grip"
+          hidden
+          aria-label="End of the pause. Pull it to the left, or use the arrow keys."
+        ></button>
+      </div>
+      <p class="opener-next"><a href="#overview">See how it works</a></p>
+    </header>
+
+    <section class="introduction" aria-labelledby="overview">
+      <h2 id="overview">What Unpause does</h2>
+      <p>
+        Unpause repairs <code>.fit</code> files of bike rides with a forgotten pause. It is a
+        <a href="../">web app</a> without a server: the browser reads the file, shows the ride and
+        writes the repaired copy. This page explains how the missing part of a ride is recovered,
+        how the <a href="https://github.com/hubendubler/unpause">code</a> is structured, and why it
+        stays fast with large files. Most sections contain a small example that you can try. The
+        code is quoted from the repository, and “…” stands for lines that were left out.
+      </p>
+      <p>
+        This is the timeline from the app with the ride from above. Drag the white handles to change
+        the selected pause. Drag the timeline to move it, and scroll or pinch to zoom. As long as
+        the two figures in striped pyjamas sit on the bike, the kilometres are not counted.
+      </p>
+      <canvas
+        class="drawing"
+        id="road"
+        role="img"
+        aria-label="A cyclist rides along the timeline. Two town signs with the word Pause stand at the beginning and at the end of the pause. Between them, two sleepy figures in striped pyjamas sit on the rack of the bike."
+      ></canvas>
+      <div class="timeline" id="timeline"><p>Creating a ride …</p></div>
+      <dl class="totals">
+        <div>
+          <dt>Distance</dt>
+          <dd><span id="distance">–</span> <small id="restored"></small></dd>
+        </div>
+        <div>
+          <dt>Moving time</dt>
+          <dd id="moving">–</dd>
+        </div>
+        <div>
+          <dt>Paused time</dt>
+          <dd id="paused">–</dd>
+        </div>
+      </dl>
+    </section>
+
+    <div class="layout">
+      <nav aria-label="Contents">
+        <h2>Contents</h2>
+        <ul>
+          <li><a href="#recovery">Recovering a pause</a></li>
+          <li><a href="#summary">Why it is fast</a></li>
+          <li><a href="#patterns">Patterns in the code</a></li>
+          <li><a href="#structure">Structure</a></li>
+          <li><a href="#opening">Opening a file</a></li>
+          <li><a href="#dragging">Dragging a pause</a></li>
+          <li><a href="#state">State and undo</a></li>
+          <li><a href="#gestures">Drag gestures</a></li>
+          <li><a href="#saving">Saving</a></li>
+          <li><a href="#measurements">Measurements</a></li>
+          <li><a href="#limitations">Known limitations</a></li>
+        </ul>
+      </nav>
+
+      <main>
+        <h2 id="recovery">Recovering a pause</h2>
+        <canvas
+          class="spot wide"
+          data-picture="board"
+          width="342"
+          height="246"
+          role="img"
+          aria-label="Two figures in striped pyjamas at a board. One of them points at two files: the first has a striped gap, the second has none. The other one has fallen asleep."
+        ></canvas>
+        <p>
+          If you forget to resume the recording after a break, the kilometres that follow are
+          missing in Strava and other programs. With a Wahoo, they are in the file, but marked in a
+          way that these programs ignore. This section explains what the file contains and how the
+          repair works.
+        </p>
+
+        <h3 id="format">How a .fit file is built</h3>
+        <p>
+          A <code>.fit</code> file is a list of binary messages. There are two kinds. A
+          <em>definition message</em> describes a layout: the type of the messages, which fields
+          they have, in which order, and how many bytes each field takes. A
+          <em>data message</em> contains the values for one of these layouts.
+        </p>
+        <p>
+          Most data messages are records. They have the type 20. The device writes one per second
+          with the time, the position, the speed, the heart rate and so on. There are also messages
+          for events, such as pausing the recording, and for the totals of each lap and of the whole
+          ride.
+        </p>
+
+        <h3 id="paused-records">What a Wahoo writes during a pause</h3>
+        <p>
+          When you pause the recording of a ride, a Wahoo ELEMNT goes on measuring. It still writes
+          one message per second with all the values. There are only two differences: these messages
+          have the type 65280 instead of 20, and the counters in them, such as the distance, stand
+          still.
+        </p>
+        <p>
+          The type 65280 is not part of the FIT protocol, and programs skip messages whose type they
+          don’t know. That’s why the part after the break is missing in them. In this example, the
+          rider pauses the recording and rides on. Resume and pause it yourself, then repair the
+          file:
+        </p>
+        <figure class="example" id="recorder"></figure>
+        <p>
+          A Garmin or a phone writes nothing while it is paused. From such a file, nothing can be
+          recovered.
+        </p>
+
+        <h3 id="same-bytes">The same bytes with another type</h3>
+        <p>
+          Unpause doesn’t have to insert any measurements. They are in the file already, and their
+          fields are stored in exactly the same way as in a normal record. What has to change is the
+          type. This number is part of the definition and not of the messages themselves. Where the
+          rider sets off, Unpause writes a copy of the definition with the type 20, and from there
+          on, every program reads the messages as records. After that, only the counters have to be
+          corrected.
+        </p>
+        <p>
+          The two rows in this drawing stand for the messages of the made-up ride, before and after
+          the repair. There is one message for every second. In the original file, all messages are
+          striped from the moment the recording was paused until it was resumed. In the repaired
+          file, only the break at the café is still striped. Choose a second to see the bytes of its
+          message:
+        </p>
+        <figure class="example" id="bytes"></figure>
+        <p>In the code, this function decides which definition a message gets:</p>
+        <!-- code: definition-for -->
+        <p>
+          And <code>withMessageType</code> replaces the two bytes of the type in a copy of the
+          definition:
+        </p>
+        <!-- code: with-message-type -->
+        <p>
+          Wahoo doesn’t document these messages. Before Unpause uses them, it checks that their
+          fields have the same types and sizes as in the normal records. Otherwise it refuses to
+          open the file.
+        </p>
+
+        <h3 id="counters">Distance, calories and climbing</h3>
+        <p>
+          The counters stand still during a pause, so their values have to be calculated. The
+          distance of a second follows from its speed: at 7.3 metres per second, the rider covers
+          7.3 metres in this second.
+        </p>
+        <!-- code: estimate-distance -->
+        <canvas
+          class="spot"
+          data-picture="measuringWheel"
+          width="208"
+          height="180"
+          role="img"
+          aria-label="Somebody pushes a measuring wheel that counts the distance."
+        ></canvas>
+        <p>
+          The <code>wheelFactor</code> adjusts the result to the device. It compares the distance
+          that the device has counted in the rest of the ride with the one calculated from the
+          speed, and is usually close to 1. If a message has no speed, the distance between the two
+          GPS positions is used.
+        </p>
+        <p>
+          For the normally recorded parts, the result can be compared with the distance from the
+          device. In eight recordings from a Wahoo, it differed by 0.3 % in the median over ten
+          minutes of riding, and by less than 1.5 % in 95 % of the cases.
+        </p>
+        <p>
+          The calories are estimated from the power, or from the time if there is no power meter.
+          The climbing is calculated from the altitude. All counters start at the beginning of the
+          ride, so the restored part is also added to every record after the pause. Finally, the
+          events and the totals have to match the new pauses. This is described under
+          <a href="#copying">Saving</a>.
+        </p>
+
+        <h2 id="summary">Why it is fast</h2>
+        <canvas
+          class="spot"
+          data-picture="parcels"
+          width="236"
+          height="202"
+          role="img"
+          aria-label="A cyclist rides fast with a tower of parcels on the rack."
+        ></canvas>
+        <ul>
+          <li>
+            A <a href="#worker">web worker</a> opens and saves the files, so the page keeps reacting
+            in the meantime.
+          </li>
+          <li>
+            Every field of the recording has its own <a href="#columns">typed array</a>. Adding up
+            one field of a 100-hour ride with 360,000 samples takes 0.2 ms.
+          </li>
+          <li>
+            While a pause is dragged, the new totals are looked up in
+            <a href="#prefix-sums">prefix sums</a>. The samples are not added up again.
+          </li>
+          <li>
+            The speed curve is stored at several <a href="#levels-of-detail">levels of detail</a>.
+            The timeline draws about as many points as it has pixels, no matter how long the ride
+            is.
+          </li>
+          <li>
+            Every part of the page is <a href="#render-loop">painted at most once per frame</a>. If
+            only the pointer moves, the chart comes from a <a href="#cache">cache</a>.
+          </li>
+          <li>
+            The repaired file is <a href="#prepare">created in the background</a> after each edit.
+            It is usually ready before you save.
+          </li>
+        </ul>
+
+        <h2 id="patterns">Patterns in the code</h2>
+        <canvas
+          class="spot"
+          data-picture="jerseys"
+          width="250"
+          height="182"
+          role="img"
+          aria-label="Three jerseys on a clothes line. One has stripes, one has red dots and one is yellow."
+        ></canvas>
+        <ul>
+          <li>
+            The page and the worker don’t share any data. They only exchange messages (<a
+              href="#worker"
+              >message passing</a
+            >).
+          </li>
+          <li>
+            The state is stored in signals. All other values are derived from it and updated
+            automatically (<a href="#signals">observer pattern</a>).
+          </li>
+          <li>
+            An edit never modifies the list of pauses. Undo only has to keep the old lists (<a
+              href="#undo"
+              >memento pattern</a
+            >).
+          </li>
+          <li>
+            The drag gestures share an abstract class and only define what is different (<a
+              href="#gestures"
+              >template method pattern</a
+            >).
+          </li>
+        </ul>
+
+        <h2 id="structure">Structure</h2>
+        <canvas
+          class="spot"
+          data-picture="cake"
+          width="236"
+          height="210"
+          role="img"
+          aria-label="A cake with three layers. They are labelled core, engine and ui, from bottom to top."
+        ></canvas>
+        <p>
+          The code has three main parts. Each part only uses the ones below it, like the layers of
+          the cake.
+        </p>
+        <p>
+          The core has no dependencies and does not use any browser functions. Its tests run in Node
+          and don’t need a simulated browser.
+        </p>
+        <div class="scroll" tabindex="0" role="group" aria-label="Folders of the code">
+          <table>
+            <thead>
+              <tr>
+                <th>Folder</th>
+                <th>Contents</th>
+                <th class="n">Lines</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>src/ui</code></td>
+                <td>The page: Preact components, the state, the timeline and the map</td>
+                <td class="n"><!-- lines: src/ui --></td>
+              </tr>
+              <tr>
+                <td><code>src/engine</code></td>
+                <td>
+                  Opens and saves rides, and prepares the data for the timeline, the map and the
+                  totals
+                </td>
+                <td class="n"><!-- lines: src/engine --></td>
+              </tr>
+              <tr>
+                <td><code>src/core</code></td>
+                <td>
+                  Reads and writes <code>.fit</code> files, finds riding inside pauses and
+                  recalculates the totals
+                </td>
+                <td class="n"><!-- lines: src/core --></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          A fourth folder, <code>src/demo</code>, contains a simulated bike computer. It creates the
+          made-up ride that you can open on the start page.
+        </p>
+        <p>The page and the engine run in two threads. They exchange messages:</p>
+        <figure class="threads">
+          <div class="thread">
+            <strong>Main thread</strong>
+            <div>Components (Preact)</div>
+            <div>State: ride, pauses, selection</div>
+            <div>Timeline and map (canvas)</div>
+          </div>
+          <div class="messages">
+            <p>open: bytes of the file</p>
+            <p class="back">ride: typed arrays</p>
+            <p>save: list of pauses</p>
+            <p class="back">repaired file</p>
+          </div>
+          <div class="thread">
+            <strong>Web worker</strong>
+            <div><code>Engine</code> keeps the open file</div>
+            <div>Core: read, analyse, repair, check</div>
+          </div>
+        </figure>
+
+        <h2 id="opening">Opening a file</h2>
+
+        <h3 id="index">Index of all messages</h3>
+        <p>
+          The messages have different sizes and the file has no table of contents. To find a
+          message, you have to read the headers of all messages before it. Unpause does this once
+          when it opens a file, and stores three things for every message: the position of its first
+          byte (the offset), the number of the definition it belongs to, and whether it is the
+          definition message itself. This is the beginning of the made-up ride above:
+        </p>
+        <figure class="example" id="train"></figure>
+        <p>
+          With these arrays, every message can be read directly. The loop below fills them:
+          <code>index.add</code> adds one message. A data message refers to its definition by a
+          small number, which is called <code>localNumber</code> in the code. Later in the file, the
+          same number can stand for another definition. That’s why the loop keeps a list with the
+          current definition for each number.
+        </p>
+        <!-- code: message-index -->
+        <p>
+          For the 100-hour ride with its 360,639 messages, this takes 13 ms. The index is also used
+          for
+          <a href="#copying">saving</a>, because it shows where each message begins and ends in the
+          original file.
+        </p>
+
+        <h3 id="columns">One array per field</h3>
+        <p>
+          The samples could be stored as a list of objects, one object per second. Unpause stores
+          them the other way round: there is one array per field, and the same index stands for the
+          same sample in all of them. This layout is known as “structure of arrays”.
+        </p>
+        <p>
+          In this picture, both people add up all speeds of the 100-hour ride. The person on the
+          right has to open a box for every second to find the speed in it:
+        </p>
+        <figure class="example">
+          <canvas
+            class="drawing"
+            id="cabinet"
+            role="img"
+            aria-label="Left: a cabinet with one drawer per field. Somebody goes through the drawer with the speeds. Right: a shelf with one box per second. Somebody has to open every box to find the speed in it, and needs much longer."
+          ></canvas>
+        </figure>
+        <!-- code: samples -->
+        <p>
+          Most calculations need only one or two fields. A loop over the speeds then reads one block
+          of memory with nothing but speeds in it. Adding up the speeds of the 100-hour ride takes
+          0.2 ms, compared to 1.0 ms with a list of objects. The garbage collector also has less
+          work, because it doesn’t have to manage 360,000 objects, and typed arrays can be moved to
+          another thread without copying them.
+        </p>
+        <p>
+          To fill the arrays, Unpause has to read about 14 fields from every record. For each field
+          it needs to know the position in the message, the type of the number and the byte order.
+          All of this is given by the definition, and a file has only a few different ones. So
+          Unpause creates a function for every field of a definition once:
+        </p>
+        <!-- code: create-reader -->
+        <p>
+          If the device had no value for a field, the file contains a special number, here
+          <code>type.invalid</code>. The loop over all records then only has to call these
+          functions:
+        </p>
+        <!-- code: read-columns -->
+        <p>
+          This takes 95 ms for the 100-hour ride. Looking up the field and its type again for every
+          value would take 1.2 seconds.
+        </p>
+
+        <h3 id="worker">Web worker and transferred arrays</h3>
+        <p>
+          The JavaScript of a page normally runs in the thread that also handles clicks and
+          painting. While a long calculation runs there, the page is frozen. Opening the 100-hour
+          ride takes about 0.4 seconds, so Unpause does it in a web worker, which is a separate
+          thread.
+        </p>
+        <p>
+          In the picture, the page is the waiter and the worker is the cook. First, the worker opens
+          the ride. Then open it on the page and watch the waiter:
+        </p>
+        <figure class="example" id="kitchen"></figure>
+        <p>
+          The two threads don’t share variables. Everything that one of them sends to the other is
+          copied by default, and this ride has 32 MB of arrays. The <code>transfer</code> option
+          tells the browser to move the memory to the other thread instead:
+        </p>
+        <!-- code: worker -->
+        <p>
+          Sending the ride takes 2.2 ms this way and 47 ms with copies. The sender can’t use a
+          transferred array any more. The engine therefore makes copies of the few arrays that both
+          sides need.
+        </p>
+        <p>These are the steps of opening the 100-hour ride:</p>
+        <div class="scroll" tabindex="0" role="group" aria-label="Steps of opening a ride">
+          <table id="steps">
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th class="n">Time</th>
+                <td></td>
+                <th class="n own">This computer</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Checking the checksum and creating the index of all messages</td>
+                <td class="n">48 ms</td>
+                <td class="track"><span style="--share: 35"></span></td>
+                <td class="n own" data-step="file"></td>
+              </tr>
+              <tr>
+                <td>Reading the samples, and finding pauses, stops and riding during pauses</td>
+                <td class="n">137 ms</td>
+                <td class="track"><span style="--share: 100"></span></td>
+                <td class="n own" data-step="ride"></td>
+              </tr>
+              <tr>
+                <td>Prefix sums for distance and calories</td>
+                <td class="n">54 ms</td>
+                <td class="track"><span style="--share: 39"></span></td>
+                <td class="n own" data-step="sums"></td>
+              </tr>
+              <tr>
+                <td>Levels of detail for the speed</td>
+                <td class="n">15 ms</td>
+                <td class="track"><span style="--share: 11"></span></td>
+                <td class="n own" data-step="speed"></td>
+              </tr>
+              <tr>
+                <td>Projecting the route, and its levels of detail</td>
+                <td class="n">113 ms</td>
+                <td class="track"><span style="--share: 82"></span></td>
+                <td class="n own" data-step="route"></td>
+              </tr>
+              <tr>
+                <th scope="row">Together</th>
+                <th class="n">367 ms</th>
+                <td></td>
+                <th class="n own" data-step="sum"></th>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><button type="button" class="action" id="measure">Measure on this computer</button></p>
+
+        <h2 id="dragging">Dragging a pause</h2>
+        <canvas
+          class="spot"
+          data-picture="trailer"
+          width="262"
+          height="158"
+          role="img"
+          aria-label="A cyclist pulls a trailer. Two sleeping figures in striped pyjamas sit on it."
+        ></canvas>
+        <p>
+          While you drag the end of a pause, the following happens for every movement of the
+          pointer:
+        </p>
+        <ol>
+          <li>
+            The <a href="#gestures">drag gesture</a> converts the position of the pointer to a time
+            and creates a new list of pauses.
+          </li>
+          <li>The totals are calculated for this list.</li>
+          <li>The timeline, the overview and the map are marked as outdated.</li>
+          <li>They are painted with the next frame.</li>
+        </ol>
+        <p>
+          A screen with 60 Hz shows a new frame every 16.7 milliseconds. If an update takes longer
+          than that, the handle lags behind the pointer. In the app, the JavaScript for these four
+          steps takes 6.1 ms for the short ride and 8.6 ms for the 100-hour ride.
+        </p>
+
+        <h3 id="prefix-sums">Prefix sums for the totals</h3>
+        <p>
+          A pause removes the distance of its samples from the total. The direct solution is a loop
+          that adds up all samples outside of the pauses, but for 360,000 samples this takes 3.1 ms
+          on every movement.
+        </p>
+        <p>
+          Prefix sums make the loop unnecessary. They are stored in a second array, in which every
+          entry is the sum of all values before it. They can be used like kilometre stones: the
+          distance between two stones is the difference of their numbers. Move the flags:
+        </p>
+        <figure class="example" id="stones"></figure>
+        <!-- code: prefix-sums -->
+        <p>
+          Unpause uses this to calculate how much the new totals differ from the recorded ones. If a
+          sample was counted by the device and is inside a pause now, its distance has to be
+          subtracted. If it was inside a pause and is outside now, its distance has to be added. The
+          worker calculates both values for every sample when it opens the ride, and stores them as
+          two arrays of prefix sums, <code>paused</code> and <code>counted</code>. The first sample
+          after a pause is a special case, because the device doesn’t count its distance.
+        </p>
+        <p>
+          When the pauses change, the ride is divided into ranges that are either inside or outside
+          of a pause. This function adds up the differences of all ranges:
+        </p>
+        <!-- code: live-totals -->
+        <p>
+          For the 100-hour ride with its 101 pauses, calculating the totals takes 0.2 ms during a
+          drag. Repeated many times in a row, it is faster, because the browser optimises the code.
+        </p>
+        <p>
+          In this race, both calculate the totals of the 100-hour ride over and over again, each
+          time with another end of the forgotten pause. The cyclist looks them up in the prefix
+          sums, and the walker adds up all samples. The cyclist is so much faster that the drawing
+          has to slow him down:
+        </p>
+        <figure class="example" id="race"></figure>
+        <p>
+          Climbing doesn’t work like this. The device only counts it when the altitude has risen by
+          a full metre, so the result depends on everything that was counted before. It needs a loop
+          over all samples, which takes 7.5 ms for the 100-hour ride. That’s why Unpause updates the
+          climbing of rides with more than 100,000 seconds only at the end of a drag.
+        </p>
+
+        <h3 id="levels-of-detail">Levels of detail for the curve</h3>
+        <p>
+          The 100-hour ride has 360,000 speeds, but the timeline is only one or two thousand pixels
+          wide. If it used all points, hundreds of them would end up in the same column of pixels,
+          and drawing the curve would take 2.1 seconds.
+        </p>
+        <p>
+          The worker therefore creates several versions of the curve. Each level has half as many
+          points as the one before, and every point is the average of two:
+        </p>
+        <!-- code: create-levels -->
+        <p>
+          At level 0 there is a point for every second, at level 1 for every 2 seconds, at level 2
+          for every 4 seconds and so on. Zoom out and see how the points change. In the app they are
+          closer together, at most 1.7 pixels apart:
+        </p>
+        <figure class="example" id="zoom"></figure>
+        <p>
+          The timeline calculates how many seconds one pixel stands for, and uses the binary
+          logarithm to find the level that fits:
+        </p>
+        <!-- code: choose-level -->
+        <p>
+          With <code>blend</code>, the curve gradually changes from one level to the next while you
+          zoom, so that it doesn’t jump.
+        </p>
+        <p>
+          In this way the number of points depends on the width of the timeline and not on the
+          length of the ride. The curve of the whole 100-hour ride takes 7.8 ms at the right level,
+          on a timeline that is 1,440 pixels wide. The map uses the same method for the route. In
+          computer graphics, such a series of smaller versions is called a mipmap.
+        </p>
+        <p>
+          This is the timeline with the 100-hour ride. Zoom and move it, then switch off the levels
+          of detail and do the same again. The browser then has to draw every point in view, which
+          takes many times longer:
+        </p>
+        <figure class="example">
+          <div class="timeline" id="large"><p>Creating a ride of 100 hours …</p></div>
+          <div class="drawing-time">
+            <label
+              ><input type="checkbox" id="levels" checked disabled /> Use levels of detail</label
+            >
+            <div>
+              <strong>Drawing the last frame</strong>
+              <output id="drawing-time">–</output>
+              <p id="drawing-note">&nbsp;</p>
+            </div>
+            <div id="frame"><span>16.7 ms, the time for one frame at 60 Hz</span></div>
+          </div>
+        </figure>
+
+        <h3 id="render-loop">One render loop</h3>
+        <p>
+          An edit changes several parts of the page: the timeline, the overview and the map. Often,
+          more than one piece of code notices the change. While a pause is dragged, every movement
+          of the pointer leads to two requests for new pictures: one because the list of pauses is
+          new, and one because the marks on the map have moved. If both were carried out
+          immediately, everything would be painted twice.
+        </p>
+        <p>
+          That’s why nothing is painted immediately. A part of the page that needs a new picture
+          calls
+          <code>invalidate</code>. This adds it to a set of outdated parts and requests the next
+          frame from the browser, unless one is already requested. When the frame comes, every part
+          in the set is painted once.
+        </p>
+        <p>
+          You can compare it to a bus that only comes if somebody at the stop has pressed the
+          button. The bus is the frame, and the passengers are the parts that have to be painted.
+          Here it is in slow motion, about 200 times slower than in the app:
+        </p>
+        <figure class="example" id="loop"></figure>
+        <p>
+          These are the numbers from the real app: while a pause was dragged for one second,
+          <code>invalidate</code> was called 324 times. There were 54 frames, and in each of them
+          the timeline, the overview and the map were painted once. That makes 162 paintings.
+          Without the loop, it would have been 324.
+        </p>
+        <!-- code: render-loop -->
+        <p>
+          Animations use the same loop. If nothing is outdated and no animation runs, no further
+          frame is requested, and the page doesn’t use the processor.
+        </p>
+        <p>
+          The drawings on this page are painted by the same loop. Most of them change ten times per
+          second, but only while they are visible. If you pause them, the numbers go down to zero:
+        </p>
+        <div id="loop-count"></div>
+
+        <h3 id="cache">Cached chart</h3>
+        <p>
+          When the pointer moves over the timeline, only the vertical line and its label change. The
+          chart below them stays the same. It is therefore painted on a second, invisible canvas,
+          and the version of the chart is stored with it. As long as the version hasn’t changed, the
+          picture is only copied.
+        </p>
+        <p>
+          The chart on this easel is kept in the same way. Move the pointer over it, then move the
+          pause. The painter only has to work when the chart itself changes:
+        </p>
+        <figure class="example" id="easel"></figure>
+        <!-- code: layer -->
+        <p>
+          With a window that is 3,370 pixels wide, a movement of the pointer takes 0.4 ms with this
+          cache and 20 ms without it. You can also see the difference in the timeline with the
+          100-hour ride: if the pointer only moves over it, the time for the last frame is much
+          shorter.
+        </p>
+
+        <h2 id="state">State and undo</h2>
+
+        <h3 id="signals">Derived values</h3>
+        <p>
+          The open ride, the list of pauses and the selection are stored in signals (from the
+          library
+          <code>@preact/signals</code>). A signal contains a value and keeps a list of everything
+          that uses it. When the value changes, everything on this list is updated. This is a form
+          of the observer pattern.
+        </p>
+        <p>
+          All other values are derived from these signals, for example the totals, or whether there
+          is anything to save. They don’t have to be updated by hand after an edit.
+        </p>
+        <p>
+          It works like the bells in an old manor house: if somebody pulls the rope, all bells that
+          are connected to it ring. In this example, the rope is the list of pauses from the top of
+          the page:
+        </p>
+        <figure class="example" id="bells"></figure>
+        <!-- code: signals -->
+        <p>The Save button is only visible while <code>changed</code> is true.</p>
+
+        <h3 id="undo">Undo with immutable lists</h3>
+        <p>
+          The list of pauses is never modified. Every edit creates a new list and leaves the old one
+          as it is. For undo, it is enough to keep the old lists (this is known as the memento
+          pattern):
+        </p>
+        <figure class="example" id="sheets"></figure>
+        <!-- code: history -->
+        <p>With <code>batch</code>, the page is only updated once for all three changes.</p>
+        <p>
+          While a pause is dragged, the signal gets a new list with every movement, but nothing is
+          added to the history. At the end of the drag, <code>commit</code> is called once with the
+          list from before the drag. One undo then takes back the whole drag.
+        </p>
+
+        <h2 id="gestures">Drag gestures</h2>
+        <p>
+          There are three gestures for pauses: you can drag an end on the timeline, drag it on the
+          map, or draw a new pause on the timeline. Try all three and watch the steps below the
+          drawings. Only the two marked steps depend on the gesture:
+        </p>
+        <figure class="example" id="gestures-try"></figure>
+        <p>
+          The other steps are always the same. Their code is in the abstract class
+          <code>PauseDrag</code>. The class <code>EdgeDrag</code> moves an end and
+          <code>NewPauseDrag</code> adds a pause. They only define the method <code>pausesAt</code>,
+          which gets the time and returns the new list. This is the template method pattern. The
+          gestures change the same ride as the timeline at the top of the page.
+        </p>
+        <!-- code: pause-drag -->
+
+        <h2 id="saving">Saving</h2>
+
+        <h3 id="copying">Copying unchanged messages</h3>
+        <p>
+          Unpause goes through the messages of the original file and writes them to a new file.
+          Messages that don’t have to change are copied byte for byte, even if Unpause doesn’t know
+          their type. There are four kinds of changes:
+        </p>
+        <ul>
+          <li>
+            The events for pausing and resuming are removed if they are at the wrong time, and new
+            ones are inserted (<code>removed</code>, <code>inserted</code>).
+          </li>
+          <li>The totals of the laps and of the ride are replaced (<code>replaced</code>).</li>
+          <li>
+            Records inside and outside of a pause have different message types. If a record was
+            inside a pause and is outside now, or the other way round, it gets another definition
+            (<code>definitionFor</code>).
+          </li>
+          <li>
+            The distance and the other counters are corrected in the records after a changed pause
+            (<code>adjust</code>).
+          </li>
+        </ul>
+        <p>
+          The code that decides about these changes passes them to the writer as one object,
+          <code>edits</code>. The names in brackets are its properties. The writer applies the
+          changes while it copies the file.
+        </p>
+        <p>
+          This is what happens with the made-up ride. Change the length of the pause and see how
+          many messages are affected:
+        </p>
+        <figure class="example" id="desk"></figure>
+        <!-- code: write-fit -->
+        <p>
+          If the pause has its recorded length, nothing is changed and the new file is identical to
+          the original. One of the tests checks this.
+        </p>
+
+        <h3 id="prepare">Preparing the file in advance</h3>
+        <canvas
+          class="spot"
+          data-picture="espresso"
+          width="262"
+          height="196"
+          role="img"
+          aria-label="A cup of coffee is ready on the counter of a café before the cyclist has ordered it."
+        ></canvas>
+        <p>
+          Creating and checking the file takes 568 ms for the 100-hour ride. The worker starts with
+          it 0.7 seconds after the last edit and doesn’t wait for a click on Save. The result is
+          kept together with the list of pauses that it belongs to:
+        </p>
+        <!-- code: prepare-file -->
+        <p>
+          If the list is still the same when you save, the file already exists. Comparing the two
+          references is enough for this, because the lists are never modified.
+        </p>
+
+        <h3 id="checks">Checks</h3>
+        <canvas
+          class="spot"
+          data-picture="magnifier"
+          width="240"
+          height="194"
+          role="img"
+          aria-label="Somebody checks a file with a magnifying glass."
+        ></canvas>
+        <p>
+          Before you get the file, the engine reads it again like any other file. It checks that the
+          file contains the pauses you wanted, that the moving time matches and that the distance
+          never decreases. Otherwise you get an error message instead of a broken file.
+        </p>
+        <p>
+          The totals are calculated in two ways: with prefix sums for the page and sample by sample
+          for the file. A test makes sure that the results are always the same. It changes the
+          pauses of a made-up ride 60 times at random and compares both:
+        </p>
+        <!-- code: live-test -->
+
+        <h2 id="measurements">Measurements</h2>
+        <canvas
+          class="spot"
+          data-picture="stopwatch"
+          width="200"
+          height="202"
+          role="img"
+          aria-label="A running stopwatch with a face, arms and legs."
+        ></canvas>
+        <p>
+          All times on this page are medians of several runs in Chromium 159. The test machine is a
+          virtual server with two cores (Intel Xeon, 2.1 GHz). The file of the 100-hour ride has
+          12.6 MB.
+        </p>
+        <div class="scroll beside" tabindex="0" role="group" aria-label="Measured times">
+          <table>
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th class="n">1 h 50 min</th>
+                <th class="n">100 h</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Opening a file, until the ride is on the page</td>
+                <td class="n">123 ms</td>
+                <td class="n">478 ms</td>
+              </tr>
+              <tr>
+                <td>Dragging a pause: JavaScript for one movement</td>
+                <td class="n">6.1 ms</td>
+                <td class="n">8.6 ms</td>
+              </tr>
+              <tr>
+                <td>Dragging a pause: drawing on the canvas by the browser</td>
+                <td class="n">1.8 ms</td>
+                <td class="n">17 ms</td>
+              </tr>
+              <tr>
+                <td>Dragging a pause: frames per second</td>
+                <td class="n">60</td>
+                <td class="n">36</td>
+              </tr>
+              <tr>
+                <td>Creating and checking the repaired file</td>
+                <td class="n">69 ms</td>
+                <td class="n">568 ms</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The JavaScript only tells the browser what to draw on the canvas. The browser draws it
+          afterwards, normally with the graphics card. The test machine doesn’t have one, so this
+          takes 17 ms for the 100-hour ride and limits it to 36 frames per second. The app has not
+          been measured on a computer with a graphics card. The timeline with the 100-hour ride on
+          this page doesn’t use the graphics card either, so that the displayed time includes the
+          whole drawing.
+        </p>
+
+        <h2 id="limitations">Known limitations</h2>
+        <canvas
+          class="spot"
+          data-picture="flatTyre"
+          width="262"
+          height="174"
+          role="img"
+          aria-label="A cyclist pumps up a flat tyre."
+        ></canvas>
+        <ul>
+          <li>
+            Zooming is less smooth on slow devices. With a processor that is four times slower than
+            the test machine, the timeline reaches about 40 frames per second for the short ride and
+            20 to 25 for the 100-hour ride.
+          </li>
+          <li>
+            The app was only tested in Chromium, also with a simulated phone screen. Safari and real
+            phones have not been tested.
+          </li>
+          <li>Repaired files have not been uploaded to Strava or Garmin Connect yet.</li>
+          <li>
+            The distance, climbing and calories of the restored parts are estimates based on the
+            rest of the ride.
+          </li>
+        </ul>
+        <div id="reminder"></div>
+      </main>
+    </div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

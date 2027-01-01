@@ -49,6 +49,9 @@ export function Start() {
           </p>
           <p>Or connect the ELEMNT to a computer by USB and look in its exports folder.</p>
         </details>
+        <a class="explanation" href="how-it-works/">
+          How Unpause works
+        </a>
         <p class="fine">
           Works with rides from Wahoo ELEMNT devices. Unpause is not affiliated with Wahoo Fitness.
         </p>

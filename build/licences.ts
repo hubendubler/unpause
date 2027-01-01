@@ -1,11 +1,15 @@
-/** Adds the licences of all libraries and fonts to the page, because their terms require it. */
+/**
+ * Adds the licences of Unpause and of all libraries and fonts to the page, because their terms require
+ * it.
+ */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 
-const MODULES = join(import.meta.dirname, 'node_modules');
-const FONTS = join(import.meta.dirname, 'src/fonts');
+const ROOT = join(import.meta.dirname, '..');
+const MODULES = join(ROOT, 'node_modules');
+const FONTS = join(ROOT, 'src/fonts');
 const SEPARATOR = '\n\n==========\n\n';
 
 export function licences(): Plugin {
@@ -18,7 +22,8 @@ export function licences(): Plugin {
     const isInstalled = existsSync(join(MODULES, name, 'package.json'));
     if (packages.has(name) || name.startsWith('@types/') || !isInstalled) return;
     packages.add(name);
-    for (const dependency in readPackage(name).dependencies) addPackage(dependency);
+    const { dependencies } = readPackage(join(MODULES, name));
+    for (const dependency in dependencies) addPackage(dependency);
   };
 
   return {
@@ -32,9 +37,10 @@ export function licences(): Plugin {
     transformIndexHtml: {
       order: 'post',
       handler: html => {
+        const folders = [...packages].sort().map(name => join(MODULES, name));
         const text = [
           'Licences of the software and fonts in this page',
-          ...[...packages].sort().map(describePackage),
+          ...[ROOT, ...folders].map(describePackage),
           ...readFiles(FONTS, /OFL/),
         ].join(SEPARATOR);
         return html.replace('</html>', () => `${toComment(text)}\n</html>`);
@@ -43,15 +49,15 @@ export function licences(): Plugin {
   };
 }
 
-function describePackage(name: string): string {
-  const { version, license } = readPackage(name);
-  const texts = readFiles(join(MODULES, name), /^(licen[cs]e|copying)/i);
+function describePackage(folder: string): string {
+  const { name, version, license } = readPackage(folder);
+  const texts = readFiles(folder, /^(licen[cs]e|copying)/i);
   const text = texts.join('\n\n') || 'No licence text in the package.';
   return `${name} ${version}, ${license}\n\n${text}`;
 }
 
-function readPackage(name: string) {
-  return JSON.parse(readFileSync(join(MODULES, name, 'package.json'), 'utf8'));
+function readPackage(folder: string) {
+  return JSON.parse(readFileSync(join(folder, 'package.json'), 'utf8'));
 }
 
 function readFiles(folder: string, name: RegExp): string[] {

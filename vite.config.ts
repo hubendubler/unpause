@@ -1,47 +1,36 @@
-import { defineConfig } from 'vitest/config';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-import { licences } from './licences';
+import { defineConfig } from 'vitest/config';
+import { codeQuotes } from './build/code-quotes.ts';
+import { licences } from './build/licences.ts';
+import { policy } from './build/policy.ts';
+import { secondCopy } from './build/second-copy.ts';
 
 /**
- * The browser enforces this policy, so a ride cannot be sent anywhere. The one outside address
- * is that of the street map, and nothing is loaded from there until the rider switches it on.
+ * The project has two pages. Each one is built into a single file, and for that they need separate
+ * builds: `vite build` creates the app and `vite build --mode how-it-works` the explanation.
  */
-const policy = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline' blob:",
-  'worker-src blob:',
-  "style-src 'unsafe-inline'",
-  'font-src data:',
-  'img-src data: blob:',
-  'connect-src https://tiles.openfreemap.org',
-  "form-action 'none'",
-  "base-uri 'none'",
-].join('; ');
-
-export default defineConfig({
-  base: './',
-  plugins: [
-    viteSingleFile({ removeViteModuleLoader: true }),
-    licences(),
-    {
-      name: 'policy',
-      apply: 'build',
-      transformIndexHtml: () => [
-        {
-          tag: 'meta',
-          attrs: { 'http-equiv': 'Content-Security-Policy', content: policy },
-          injectTo: 'head-prepend',
-        },
-      ],
+export default defineConfig(({ mode }) => {
+  const isExplanation = mode === 'how-it-works';
+  return {
+    base: './',
+    plugins: [
+      codeQuotes(),
+      secondCopy(),
+      viteSingleFile({ removeViteModuleLoader: true }),
+      licences(),
+      // Nothing is loaded from the map service until the rider switches the street map on.
+      isExplanation ? policy() : policy(['https://tiles.openfreemap.org']),
+    ],
+    build: {
+      target: 'es2022',
+      rolldownOptions: { input: isExplanation ? 'how-it-works/index.html' : 'index.html' },
+      emptyOutDir: !isExplanation, // it contains the app already
+      assetsInlineLimit: 1e8,
+      cssCodeSplit: false,
+      reportCompressedSize: false,
+      chunkSizeWarningLimit: 4000,
     },
-  ],
-  build: {
-    target: 'es2022',
-    assetsInlineLimit: 1e8,
-    cssCodeSplit: false,
-    reportCompressedSize: false,
-    chunkSizeWarningLimit: 4000,
-  },
-  worker: { format: 'iife' }, // a classic worker also starts when the page is opened from disk
-  test: { include: ['test/**/*.test.ts'] },
+    worker: { format: 'iife' }, // a classic worker also starts when the page is opened from disk
+    test: { include: ['test/**/*.test.ts'] },
+  };
 });

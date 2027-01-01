@@ -1,0 +1,675 @@
+/* The timelines, the examples and their drawings. */
+
+.drawing {
+  display: block;
+  width: 100%;
+}
+
+/* --- the timelines from the app --- */
+
+.timeline {
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--road);
+  min-height: calc(var(--chart) + 94px);
+}
+.timeline > p {
+  color: #fff;
+  padding: 14px 16px;
+}
+.timeline canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* The weight of :where() is 0, so the rules from the app win. */
+:where(.timeline) button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+:where(.timeline) .icon {
+  width: 22px;
+  height: 22px;
+  display: block;
+}
+.timeline .band {
+  position: static;
+  view-transition-name: none;
+}
+.timeline .tools {
+  padding: 4px 8px 0;
+}
+@media (max-width: 620px) {
+  .timeline .tools {
+    padding: 4px 2px 0;
+    gap: 0;
+  }
+  .timeline .tool {
+    min-width: 40px;
+  }
+  .timeline .tool.text {
+    padding: 0 6px;
+  }
+  .timeline .tool.new {
+    gap: 4px;
+    margin: 0;
+    padding: 0 6px;
+  }
+  .timeline .tool.new .full {
+    display: none;
+  }
+  .timeline .tool.new .brief {
+    display: inline;
+  }
+}
+
+#road {
+  height: 146px;
+  margin-top: 20px;
+}
+@media (max-width: 560px) {
+  #road {
+    height: 104px;
+  }
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(3, auto);
+  justify-content: start;
+  gap: 14px 40px;
+  padding-top: 18px;
+}
+.totals dt {
+  font-size: 15px;
+  color: var(--soft);
+}
+.totals dd {
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.totals small {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--soft);
+}
+@media (max-width: 560px) {
+  .totals {
+    grid-template-columns: repeat(2, auto);
+    gap: 12px 24px;
+  }
+  .totals dd {
+    font-size: 21px;
+  }
+}
+
+/* --- what all examples have in common --- */
+
+.example {
+  max-width: 860px;
+}
+main > .example {
+  margin: 22px 0 26px;
+}
+main > .example + .code {
+  margin-top: 0;
+}
+/* The space for the examples that are not there yet, so that the text doesn't jump much. */
+.example:empty {
+  min-height: 420px;
+}
+.caption {
+  font-size: 16px;
+  line-height: 1.5;
+  max-width: 44em;
+  min-height: 3em;
+  padding-top: 10px;
+}
+.note {
+  font-size: 15px;
+  color: var(--soft);
+  max-width: 44em;
+  padding-top: 10px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding-top: 12px;
+}
+.action {
+  min-height: 44px;
+  padding: 0 16px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--page);
+  border: 2px solid var(--ink);
+  border-radius: 255px 14px 225px 16px / 16px 225px 14px 255px;
+  cursor: pointer;
+}
+.action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.action.main:not(:disabled) {
+  background: var(--yellow);
+  color: var(--ink-on-yellow);
+}
+@media (hover: hover) {
+  .action:hover:not(:disabled, .main, [aria-pressed='true']) {
+    background: var(--panel);
+  }
+}
+
+label {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.slider {
+  display: flex;
+  gap: 14px;
+  width: 100%;
+}
+.slider span {
+  white-space: nowrap;
+}
+.slider b,
+.caption b {
+  font-variant-numeric: tabular-nums;
+}
+input[type='range'] {
+  appearance: none;
+  flex: 1;
+  min-width: 120px;
+  height: 44px;
+  margin: 0;
+  background: none;
+  cursor: ew-resize;
+}
+input[type='range']::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 40% 60% 55% 45% / 60% 40%;
+  background: var(--ink);
+}
+input[type='range']::-moz-range-track {
+  height: 3px;
+  border-radius: 40% 60% 55% 45% / 60% 40%;
+  background: var(--ink);
+}
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -12px;
+  border: 2.4px solid var(--ink);
+  border-radius: 52% 48% 45% 55% / 48% 55% 45% 52%;
+  background: var(--yellow);
+}
+input[type='range']::-moz-range-thumb {
+  width: 21px;
+  height: 21px;
+  border: 2.4px solid var(--ink);
+  border-radius: 52% 48% 45% 55% / 48% 55% 45% 52%;
+  background: var(--yellow);
+}
+
+/* Values below a drawing. */
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 30px;
+  padding-top: 8px;
+}
+.readout dt {
+  font-size: 14.5px;
+  color: var(--soft);
+}
+.readout dd {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+/* Enough space for the longest value, so that the others don't move. */
+.readout div:nth-child(1) {
+  min-width: 11.5em;
+}
+.readout div:nth-child(2) {
+  min-width: 7em;
+}
+.results-table {
+  margin-top: 14px;
+}
+.results-table th,
+.results-table td {
+  padding-right: 26px;
+}
+.results-table thead th {
+  vertical-align: bottom;
+  white-space: normal;
+}
+@media (max-width: 400px) {
+  .results-table th,
+  .results-table td {
+    padding-right: 14px;
+  }
+}
+
+/* --- the single examples --- */
+
+/* The table lies on the sheet of paper in the drawing. */
+.recorder {
+  position: relative;
+}
+.recorder .sheet {
+  position: absolute;
+  left: 266px;
+  right: 14px;
+  top: 14px;
+  height: 327px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.recorder table {
+  width: 100%;
+  font-size: 15px;
+  line-height: 26px;
+}
+.recorder th,
+.recorder td {
+  height: 27px;
+  padding: 0 0 0 14px;
+  white-space: nowrap;
+}
+.recorder th {
+  height: 29px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--soft);
+}
+.recorder :is(th, td):first-child {
+  padding-left: 6px;
+}
+.recorder :is(th, td):last-child {
+  padding-right: 6px;
+}
+.recorder .unknown td {
+  background: repeating-linear-gradient(
+      -55deg,
+      transparent 0 7px,
+      color-mix(in srgb, var(--ink) 9%, transparent) 7px 9px
+    )
+    fixed;
+}
+.recorder .event td:last-child {
+  font-style: italic;
+}
+.recorder .removed td {
+  text-decoration: line-through;
+  color: var(--soft);
+}
+.recorder td.changed {
+  background: color-mix(in srgb, var(--yellow) 45%, transparent);
+}
+@media (max-width: 707px) {
+  .recorder .sheet {
+    left: 8px;
+    right: 12px;
+  }
+  .recorder table {
+    font-size: 14px;
+  }
+  .recorder th,
+  .recorder td {
+    padding-left: 8px;
+  }
+  .recorder .heart {
+    display: none;
+  }
+}
+
+.messages-in-rows {
+  touch-action: pan-y;
+  cursor: ew-resize;
+}
+.bytes {
+  width: 100%;
+  max-width: 700px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.bytes th,
+.bytes td {
+  padding: 5px 18px 5px 0;
+  white-space: nowrap;
+}
+.bytes th {
+  font-weight: 600;
+}
+.bytes small {
+  font-weight: 400;
+  font-size: 14px;
+  color: var(--soft);
+}
+.bytes code {
+  display: inline-flex;
+  gap: 3px;
+  font-size: 14px;
+}
+.bytes code span {
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.bytes .old {
+  color: var(--soft);
+  text-decoration: line-through;
+}
+.bytes .new {
+  background: color-mix(in srgb, var(--yellow) 50%, transparent);
+}
+.bytes s {
+  color: var(--soft);
+}
+@media (max-width: 560px) {
+  .bytes {
+    font-size: 13.5px;
+  }
+  .bytes small,
+  .bytes s {
+    display: none;
+  }
+  .bytes th,
+  .bytes td {
+    padding-right: 8px;
+  }
+  .bytes code {
+    font-size: 12px;
+    gap: 0;
+  }
+  .bytes code span {
+    padding: 0 1px;
+  }
+}
+
+.index {
+  padding-top: 14px;
+}
+.index th,
+.index td {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+  text-align: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.index th {
+  text-align: left;
+  font-weight: 600;
+}
+.index td {
+  min-width: 46px;
+  height: 36px;
+  color: var(--soft);
+}
+.index .filled {
+  background: color-mix(in srgb, var(--yellow) 34%, transparent);
+}
+.index .now {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  color: var(--ink);
+  font-weight: 650;
+}
+@media (max-width: 560px) {
+  .index th,
+  .index td {
+    padding: 5px 6px;
+  }
+}
+
+.stones {
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 30px;
+}
+@media (max-width: 560px) {
+  .pair {
+    grid-template-columns: 1fr;
+  }
+}
+
+.drawing-time {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 56px;
+  padding-top: 12px;
+}
+.drawing-time strong {
+  font-weight: 700;
+}
+.drawing-time output {
+  display: block;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}
+.drawing-time p {
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--soft);
+}
+/* A bar for the last frame. The mark in the middle is the time for one frame. */
+#frame {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 12px;
+  margin: 10px 0 28px;
+  border-radius: 3px;
+  background: var(--panel);
+}
+#frame::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--share, 0) * 100%);
+  border-radius: 3px;
+  background: var(--yellow);
+}
+#frame::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  height: 20px;
+  border-left: 2px solid var(--ink);
+}
+#frame span {
+  position: absolute;
+  left: 50%;
+  top: 20px;
+  transform: translateX(-50%);
+  font-size: 14px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--soft);
+}
+@media (max-width: 560px) {
+  .drawing-time {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+  max-width: 860px;
+  border: solid var(--ink);
+  border-width: 2px 0;
+  border-radius: 40% 60% 55% 45% / 6px 5px 7px 4px;
+  padding: 14px 4px;
+}
+.live p {
+  flex: 1 1 300px;
+  max-width: none;
+}
+.live b {
+  font-variant-numeric: tabular-nums;
+}
+.rollers {
+  flex: none;
+  width: 128px;
+  height: auto;
+}
+
+.easel {
+  position: relative;
+}
+.chart-on-easel {
+  position: absolute;
+  left: 8px;
+  top: 10px;
+  width: calc(100% - 208px);
+  height: 192px;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+@media (max-width: 559px) {
+  .chart-on-easel {
+    width: calc(100% - 18px);
+    height: 164px;
+  }
+}
+
+.gestures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px 14px;
+}
+.gesture p {
+  font-size: 15.5px;
+  line-height: 1.35;
+  padding-bottom: 4px;
+}
+.gesture b {
+  padding: 0 3px;
+  margin-left: -3px;
+}
+/* Like with a text marker. */
+.gesture.chosen b,
+.steps mark {
+  background: linear-gradient(-1deg, transparent 12%, var(--yellow) 13% 86%, transparent 87%);
+  color: var(--ink-on-yellow);
+}
+.panel {
+  position: relative;
+  height: 176px;
+}
+.draws {
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+/* Lies over the figure at the end of the pause. */
+.grip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 48px;
+  height: 66px;
+  border: 0;
+  border-radius: 8px;
+  padding: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.steps {
+  grid-column: 1 / -1;
+  max-width: none;
+  padding: 12px 0 0 1.4em;
+}
+.steps li {
+  margin: 0;
+  padding: 3px 0 3px 4px;
+}
+.steps li div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.steps mark {
+  padding: 1px 5px;
+  margin-left: -5px;
+}
+.steps output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+.gestures .actions {
+  grid-column: 1 / -1;
+}
+.tabs {
+  display: none;
+}
+@media (max-width: 700px) {
+  .gestures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gesture:not(.chosen) {
+    display: none;
+  }
+  .tabs {
+    display: flex;
+    gap: 8px;
+  }
+  .tabs .action {
+    padding: 0 12px;
+  }
+  .tabs [aria-pressed='true'] {
+    background: var(--yellow);
+    color: var(--ink-on-yellow);
+  }
+}
+
+.desk td {
+  transition: background 0.2s;
+}
+.desk .now td {
+  background: color-mix(in srgb, var(--yellow) 38%, transparent);
+}
+.desk :is(th, td):first-child {
+  padding-left: 8px;
+}
+.desk :is(th, td):last-child {
+  padding-right: 8px;
+}
